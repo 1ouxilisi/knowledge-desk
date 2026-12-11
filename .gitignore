@@ -8,8 +8,8 @@ venv/
 
 # Node
 node_modules/
-frontend/dist/
 npm-debug.log*
+# 构建产物随仓库提交，Render 直接托管，免去服务端 npm 构建
 
 # Local
 .env

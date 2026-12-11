@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: knowledge-desk
+    runtime: python
+    plan: free
+    region: singapore
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: cd backend && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.11"
+      # 不设 RAG_API_KEY：无 key 时自动走离线抽取式，公开版零成本、不怕被刷
