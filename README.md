@@ -1,5 +1,7 @@
 # Knowledge Desk · RAG 知识台
 
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/1ouxilisi/knowledge-desk)
+
 ![首页](docs/home.png)
 
 一个可直接部署的 RAG 问答服务：上传文档 → 切分索引 → 混合检索 → 重排序 → 流式回答，回答带可回查的引用。
