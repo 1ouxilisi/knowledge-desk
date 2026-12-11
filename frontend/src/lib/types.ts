@@ -1,0 +1,46 @@
+export type Source = {
+  id: string;
+  title: string;
+  score: number;
+  preview: string;
+};
+
+export type Stage = "retrieve" | "rerank" | "generate";
+
+export type Status = {
+  documents: number;
+  chunks: number;
+  characters: number;
+  embedding: string;
+  version: number;
+  llm: string;
+  live_llm: boolean;
+  model: string;
+  top_k: number;
+  rerank_k: number;
+  chunk_size: number;
+  chunk_overlap: number;
+};
+
+export type Doc = {
+  id: string;
+  title: string;
+  source: string;
+  chars: number;
+  chunks: number;
+  created_at: number;
+};
+
+export type Message = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  stage?: Stage | null;
+  retrieved?: number;
+  sources?: Source[];
+  method?: string;
+  elapsed?: number;
+  mode?: string;
+  error?: string;
+  streaming?: boolean;
+};

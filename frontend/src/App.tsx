@@ -1,0 +1,166 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import Chat from "./components/Chat";
+import Docs from "./components/Docs";
+import { streamChat } from "./lib/sse";
+import type { Doc, Message, Status } from "./lib/types";
+
+let sequence = 0;
+const nextId = () => `${Date.now().toString(36)}-${sequence++}`;
+
+export default function App() {
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [docs, setDocs] = useState<Doc[]>([]);
+  const [status, setStatus] = useState<Status | null>(null);
+  const [streaming, setStreaming] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const abortRef = useRef<(() => void) | null>(null);
+
+  const refresh = useCallback(async () => {
+    try {
+      const [statusRes, docsRes] = await Promise.all([
+        fetch("/api/status"),
+        fetch("/api/documents"),
+      ]);
+      setStatus(await statusRes.json());
+      const payload = await docsRes.json();
+      setDocs(payload.items ?? []);
+    } catch {
+      // The header badge stays empty when the backend is not up yet.
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const patch = useCallback((id: string, updater: (message: Message) => Message) => {
+    setMessages((prev) => prev.map((item) => (item.id === id ? updater(item) : item)));
+  }, []);
+
+  const send = useCallback(
+    (text: string) => {
+      const assistantId = nextId();
+      const history = messages
+        .slice(-4)
+        .filter((item) => item.content.trim().length > 0)
+        .map((item) => ({ role: item.role, content: item.content }));
+
+      setMessages((prev) => [
+        ...prev,
+        { id: nextId(), role: "user", content: text },
+        {
+          id: assistantId,
+          role: "assistant",
+          content: "",
+          stage: "retrieve",
+          streaming: true,
+        },
+      ]);
+      setStreaming(true);
+
+      abortRef.current = streamChat({ message: text, history }, {
+        onStage: (stage) => patch(assistantId, (item) => ({ ...item, stage })),
+        onRetrieved: (count) => patch(assistantId, (item) => ({ ...item, retrieved: count })),
+        onSources: (sources, method) =>
+          patch(assistantId, (item) => ({ ...item, sources, method })),
+        onToken: (delta) =>
+          patch(assistantId, (item) => ({ ...item, content: item.content + delta })),
+        onDone: ({ elapsed_ms, mode }) => {
+          patch(assistantId, (item) => ({
+            ...item,
+            streaming: false,
+            stage: null,
+            elapsed: elapsed_ms,
+            mode,
+          }));
+          setStreaming(false);
+        },
+        onError: (message) => {
+          patch(assistantId, (item) => ({
+            ...item,
+            streaming: false,
+            stage: null,
+            error: message,
+          }));
+          setStreaming(false);
+        },
+      });
+    },
+    [messages, patch]
+  );
+
+  const stop = useCallback(() => {
+    abortRef.current?.();
+    abortRef.current = null;
+    setStreaming(false);
+    setMessages((prev) =>
+      prev.map((item) => (item.streaming ? { ...item, streaming: false, stage: null } : item))
+    );
+  }, []);
+
+  const upload = useCallback(
+    async (file: File) => {
+      const form = new FormData();
+      form.append("file", file);
+      const response = await fetch("/api/documents", { method: "POST", body: form });
+      if (!response.ok) {
+        const detail = await response.json().catch(() => ({}));
+        throw new Error(detail.detail || `上传失败 HTTP ${response.status}`);
+      }
+      await refresh();
+    },
+    [refresh]
+  );
+
+  const remove = useCallback(
+    async (id: string) => {
+      await fetch(`/api/documents/${id}`, { method: "DELETE" });
+      await refresh();
+    },
+    [refresh]
+  );
+
+  return (
+    <div className="flex h-full flex-col">
+      <header className="flex h-11 shrink-0 items-center gap-3 border-b border-slate-200/70 bg-white px-4">
+        <button
+          type="button"
+          onClick={() => setSidebarOpen((value) => !value)}
+          className="rounded border border-slate-200 px-2 py-0.5 text-[11px] text-ink-500 md:hidden"
+        >
+          知识库
+        </button>
+        <span className="text-[12px] font-semibold text-ink-900">Knowledge Desk</span>
+        <span className="rounded bg-accent-50 px-1.5 py-0.5 font-mono text-[10px] text-accent-600">
+          RAG · SSE
+        </span>
+        <span className="ml-auto font-mono text-[10px] text-ink-300">
+          {status
+            ? `${status.documents} docs · ${status.chunks} chunks · ${status.embedding}`
+            : "connecting…"}
+        </span>
+      </header>
+
+      <div className="relative flex min-h-0 flex-1">
+        <aside
+          className={[
+            "absolute inset-y-0 left-0 z-10 w-[300px] shrink-0 border-r border-slate-200/70 bg-white md:static md:z-auto md:flex",
+            sidebarOpen ? "flex" : "hidden",
+          ].join(" ")}
+        >
+          <Docs docs={docs} status={status} onUpload={upload} onDelete={remove} />
+        </aside>
+
+        <main className="min-w-0 flex-1">
+          <Chat
+            messages={messages}
+            streaming={streaming}
+            liveLlm={Boolean(status?.live_llm)}
+            onSend={send}
+            onStop={stop}
+          />
+        </main>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,142 @@
+[
+  {
+    "id": 1,
+    "category": "Basics",
+    "difficulty": "easy",
+    "question": "What is the first step before starting any practical task?",
+    "options": [
+      "Skip the instructions to save time",
+      "Read the instructions and check for safety requirements",
+      "Ask a colleague to do it for you",
+      "Start immediately and fix problems later"
+    ],
+    "answer": "Read the instructions and check for safety requirements",
+    "explanation": "Always read the instructions and confirm safety requirements before acting."
+  },
+  {
+    "id": 2,
+    "category": "Basics",
+    "difficulty": "easy",
+    "question": "Which option best describes a 'good practice' note?",
+    "options": [
+      "It should be vague so anyone can interpret it",
+      "It should be clear, specific, and easy to follow",
+      "It should only be written after a mistake happens",
+      "It should be kept secret from the team"
+    ],
+    "answer": "It should be clear, specific, and easy to follow",
+    "explanation": "Clear and specific notes help everyone perform the task consistently and safely."
+  },
+  {
+    "id": 3,
+    "category": "Safety",
+    "difficulty": "medium",
+    "question": "You notice a small issue that could become a hazard. What should you do first?",
+    "options": [
+      "Ignore it; it is not your responsibility",
+      "Wait until someone reports it",
+      "Report it to the responsible person and avoid the risky area",
+      "Try to fix it alone without any tools or knowledge"
+    ],
+    "answer": "Report it to the responsible person and avoid the risky area",
+    "explanation": "Reporting early prevents the issue from growing; never attempt an unsafe fix on your own."
+  },
+  {
+    "id": 4,
+    "category": "Safety",
+    "difficulty": "medium",
+    "question": "When should personal protective equipment (PPE) be used?",
+    "options": [
+      "Only when it looks comfortable",
+      "Whenever the task requires it, even for a short time",
+      "Only during inspections",
+      "It is optional in most cases"
+    ],
+    "answer": "Whenever the task requires it, even for a short time",
+    "explanation": "PPE must be worn whenever the task calls for it, regardless of how short it feels."
+  },
+  {
+    "id": 5,
+    "category": "Procedure",
+    "difficulty": "medium",
+    "question": "What does a standard procedure mainly help to ensure?",
+    "options": [
+      "Faster but inconsistent results",
+      "Consistent quality and repeatable steps",
+      "Fewer rules for experienced people",
+      "That everyone works independently without reference"
+    ],
+    "answer": "Consistent quality and repeatable steps",
+    "explanation": "A standard procedure keeps results consistent and makes the work repeatable by anyone."
+  },
+  {
+    "id": 6,
+    "category": "Procedure",
+    "difficulty": "hard",
+    "question": "Two steps in a procedure seem to conflict with each other. What is the safest action?",
+    "options": [
+      "Pick the shorter step and continue",
+      "Pause, clarify the conflict with the responsible supervisor, then proceed",
+      "Do both at the same time",
+      "Stop the task permanently without telling anyone"
+    ],
+    "answer": "Pause, clarify the conflict with the responsible supervisor, then proceed",
+    "explanation": "Unclear or conflicting steps should be clarified before continuing; do not guess."
+  },
+  {
+    "id": 7,
+    "category": "Checklist",
+    "difficulty": "easy",
+    "question": "What is the main purpose of a checklist?",
+    "options": [
+      "To make the task look formal",
+      "To help verify that required steps are not missed",
+      "To replace human judgment completely",
+      "To add extra paperwork only"
+    ],
+    "answer": "To help verify that required steps are not missed",
+    "explanation": "A checklist reduces missed steps and supports consistent execution."
+  },
+  {
+    "id": 8,
+    "category": "Quality",
+    "difficulty": "medium",
+    "question": "A result does not match the expected standard. What should you do?",
+    "options": [
+      "Ship it anyway and hope no one notices",
+      "Record it, review the steps, and follow the rework or reporting process",
+      "Delete the record to keep clean data",
+      "Blame the materials without checking"
+    ],
+    "answer": "Record it, review the steps, and follow the rework or reporting process",
+    "explanation": "Non-conforming results should be recorded and handled through the proper review/rework process."
+  },
+  {
+    "id": 9,
+    "category": "Quality",
+    "difficulty": "hard",
+    "question": "Which signal most strongly suggests a training material needs updating?",
+    "options": [
+      "It uses an older but still correct wording",
+      "Learners repeatedly get stuck on the same unclear point or new rules changed",
+      "The document was not printed this month",
+      "A competitor published something similar"
+    ],
+    "answer": "Learners repeatedly get stuck on the same unclear point or new rules changed",
+    "explanation": "Repeated confusion on the same point, or changed rules, is a clear sign the material should be reviewed."
+  },
+  {
+    "id": 10,
+    "category": "Review",
+    "difficulty": "hard",
+    "question": "What makes a quiz most useful for learners after they finish?",
+    "options": [
+      "Showing only the final score",
+      "Reviewing each wrong answer with a short explanation",
+      "Hiding which questions were missed",
+      "Showing no feedback until the next round"
+    ],
+    "answer": "Reviewing each wrong answer with a short explanation",
+    "explanation": "Reviewing missed answers with explanations turns the quiz into a learning tool, not just a test."
+  }
+]

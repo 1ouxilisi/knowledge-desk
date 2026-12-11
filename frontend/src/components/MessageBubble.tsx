@@ -1,0 +1,52 @@
+import type { Message } from "../lib/types";
+import SourceList from "./SourceList";
+import StageTrail from "./StageTrail";
+
+type Props = {
+  message: Message;
+};
+
+export default function MessageBubble({ message }: Props) {
+  if (message.role === "user") {
+    return (
+      <div className="flex justify-end">
+        <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-ink-900 px-4 py-2.5 text-[13px] leading-relaxed text-white">
+          {message.content}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex justify-start">
+      <div className="w-full max-w-[92%] rounded-2xl rounded-bl-md border border-slate-200/80 bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,17,21,0.04)]">
+        <StageTrail stage={message.stage} done={!message.streaming} />
+
+        {message.error ? (
+          <p className="text-[13px] leading-relaxed text-red-600">{message.error}</p>
+        ) : (
+          <div className="whitespace-pre-wrap text-[13px] leading-relaxed text-ink-700">
+            {message.content}
+            {message.streaming && (
+              <span className="ml-0.5 inline-block h-[1em] w-[2px] animate-caret bg-accent-500 align-[-2px]" />
+            )}
+          </div>
+        )}
+
+        {typeof message.retrieved === "number" && (
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-ink-300">
+            <span>召回 {message.retrieved} 段</span>
+            {typeof message.elapsed === "number" && (
+              <span>耗时 {(message.elapsed / 1000).toFixed(2)}s</span>
+            )}
+            {message.mode && <span>模式 {message.mode}</span>}
+          </div>
+        )}
+
+        {message.sources && message.sources.length > 0 && (
+          <SourceList items={message.sources} method={message.method} />
+        )}
+      </div>
+    </div>
+  );
+}
