@@ -124,3 +124,20 @@ def test_agent_endpoint_answers_a_normal_question() -> None:
     tokens = [data for name, data in events if name == "token"]
     assert tokens, "agent stream should still emit tokens"
     assert events[-1][0] == "done"
+
+
+def test_agent_endpoint_replays_same_request_id() -> None:
+    """A retried tool-calling request must not run the tools twice."""
+    payload = {"message": "12*8+3 等于多少", "request_id": "agent-idem-1"}
+
+    with client.stream("POST", "/api/agent", json=payload) as first:
+        body_first = "".join(first.iter_text())
+        replay_header_first = first.headers.get("x-idempotent-replay")
+
+    with client.stream("POST", "/api/agent", json=payload) as second:
+        body_second = "".join(second.iter_text())
+        replay_header_second = second.headers.get("x-idempotent-replay")
+
+    assert replay_header_first is None
+    assert replay_header_second == "true"
+    assert body_first == body_second, "replay must be byte-identical, elapsed_ms included"

@@ -112,7 +112,51 @@ def _idem_store(request_id: str, events: List[Tuple[str, Dict[str, Any]]]) -> No
             _idem_cache.popitem(last=False)
 
 
-async def _replay_events(events: List[Tuple[str, Dict[str, Any]]]):
+async def _claim_request(request_id: str) -> Optional[StreamingResponse]:
+    """Decide who runs this request.
+
+    Returns ``None`` when the caller owns the id and must execute the work.
+    Returns a response when the id already has a recorded stream to replay —
+    including when the first attempt is still running, in which case this waits
+    for it rather than racing it.
+
+    Shared by both streaming endpoints so their idempotency semantics cannot
+    drift apart.
+    """
+    if not request_id:
+        return None
+
+    def replay(events):
+        return StreamingResponse(
+            _replay_events(events),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Idempotent-Replay": "true"},
+        )
+
+    with _idem_lock:
+        cached = _idem_cache.get(request_id)
+        if cached is not None:
+            return replay(cached)
+        waiter = _idem_inflight.get(request_id)
+        owns_key = waiter is None
+        if owns_key:
+            waiter = threading.Event()
+            _idem_inflight[request_id] = waiter
+
+    if owns_key:
+        return None
+
+    await asyncio.to_thread(waiter.wait, 60)
+    with _idem_lock:
+        cached = _idem_cache.get(request_id)
+        if cached is not None:
+            return replay(cached)
+        # First attempt died without recording; take the key over.
+        _idem_inflight[request_id] = threading.Event()
+    return None
+
+
+def _replay_events(events: List[Tuple[str, Dict[str, Any]]]):
     for event, data in events:
         yield sse(event, data)
 
@@ -207,34 +251,9 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
     # Identical request_id -> replay the recorded stream. If the first request
     # is still running, wait for it instead of racing it.
     request_id = (req.request_id or "").strip()
-    if request_id:
-        with _idem_lock:
-            cached = _idem_cache.get(request_id)
-            if cached is not None:
-                return StreamingResponse(
-                    _replay_events(cached),
-                    media_type="text/event-stream",
-                    headers={"Cache-Control": "no-cache", "X-Idempotent-Replay": "true"},
-                )
-            waiter = _idem_inflight.get(request_id)
-            owns_key = waiter is None
-            if owns_key:
-                waiter = threading.Event()
-                _idem_inflight[request_id] = waiter
-        if not owns_key:
-            await asyncio.to_thread(waiter.wait, 60)
-            with _idem_lock:
-                cached = _idem_cache.get(request_id)
-            if cached is not None:
-                return StreamingResponse(
-                    _replay_events(cached),
-                    media_type="text/event-stream",
-                    headers={"Cache-Control": "no-cache", "X-Idempotent-Replay": "true"},
-                )
-            # The first attempt died without recording anything; take over.
-            with _idem_lock:
-                waiter = threading.Event()
-                _idem_inflight[request_id] = waiter
+    replay = await _claim_request(request_id)
+    if replay is not None:
+        return replay
 
     async def event_stream():
         loop = asyncio.get_running_loop()
@@ -352,12 +371,22 @@ async def agent_chat(req: ChatRequest, request: Request) -> StreamingResponse:
     query = req.message.strip()
     generation_question = _compose_question(req.message, req.history)
 
+    # Same idempotency contract as /api/chat. A tool-calling request is more
+    # expensive than a plain one, so a client retry matters more here, not less.
+    request_id = (req.request_id or "").strip()
+    replay = await _claim_request(request_id)
+    if replay is not None:
+        return replay
+
     async def event_stream():
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue = asyncio.Queue()
         started = time.perf_counter()
+        recorded: List[Tuple[str, Dict[str, Any]]] = []
 
         def emit(event: str, data: Dict[str, Any]) -> None:
+            if request_id:
+                recorded.append((event, data))
             loop.call_soon_threadsafe(queue.put_nowait, (event, data))
 
         def work() -> None:
@@ -431,6 +460,12 @@ async def agent_chat(req: ChatRequest, request: Request) -> StreamingResponse:
             except Exception as exc:
                 emit("error", {"message": f"{type(exc).__name__}: {exc}"})
             finally:
+                if request_id:
+                    _idem_store(request_id, recorded)
+                    with _idem_lock:
+                        settled = _idem_inflight.pop(request_id, None)
+                    if settled is not None:
+                        settled.set()
                 loop.call_soon_threadsafe(queue.put_nowait, None)
 
         threading.Thread(target=work, daemon=True).start()
