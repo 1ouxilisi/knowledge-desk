@@ -65,13 +65,18 @@ def _cosine_dense(a: Sequence[float], b: Sequence[float]) -> float:
 class KnowledgeStore:
     """Thread-safe document store. Reads and writes both rebuild the index."""
 
-    def __init__(self, chunk_size: int = 700, chunk_overlap: int = 120):
+    def __init__(
+        self,
+        chunk_size: int = 700,
+        chunk_overlap: int = 120,
+        embedding_provider=None,
+    ):
         self._chunk_size = chunk_size
         self._chunk_overlap = chunk_overlap
         self._lock = threading.RLock()
         self._docs: Dict[str, Document] = {}
         self._chunks: List[Chunk] = []
-        self._embedding = build_embedding_provider()
+        self._embedding = embedding_provider or build_embedding_provider()
         self._dense: List[List[float]] = []
         self._sparse: List[Dict[str, float]] = []
         self._df: Dict[str, int] = {}
@@ -79,15 +84,29 @@ class KnowledgeStore:
 
     # ---------------------------------------------------------------- write
 
-    def add_document(self, title: str, text: str, source: str = "upload") -> Document:
-        pieces = split_text(text, self._chunk_size, self._chunk_overlap)
-        if not pieces:
+    def add_document(
+        self,
+        title: str,
+        text: str,
+        source: str = "upload",
+        pieces: Sequence[str] | None = None,
+    ) -> Document:
+        """Index a document.
+
+        ``pieces`` lets the caller supply structure-aware chunks, which is what
+        the bundled Q&A corpus does: every entry is already a self-contained
+        question/answer pair, so splitting it with a character window would cut
+        answers in half for no reason. Uploaded files have no such structure
+        and fall through to ``split_text``.
+        """
+        chunks_text = list(pieces) if pieces else split_text(text, self._chunk_size, self._chunk_overlap)
+        if not chunks_text:
             raise ValueError("document produced no text chunks")
 
         doc_id = uuid.uuid4().hex[:12]
         chunks = [
             Chunk(id=f"{doc_id}#{i}", doc_id=doc_id, doc_title=title, index=i, text=piece)
-            for i, piece in enumerate(pieces)
+            for i, piece in enumerate(chunks_text)
         ]
         doc = Document(
             id=doc_id,

@@ -60,3 +60,45 @@ def test_upload_rejects_unknown_type() -> None:
         files={"file": ("binary.exe", b"\x00\x01\x02", "application/octet-stream")},
     )
     assert response.status_code == 415
+
+
+def _read_chat(payload: dict) -> tuple[list[str], dict]:
+    lines: list[str] = []
+    with client.stream("POST", "/api/chat", json=payload) as response:
+        assert response.status_code == 200
+        headers = dict(response.headers)
+        for line in response.iter_lines():
+            if line:
+                lines.append(line)
+    return lines, headers
+
+
+def test_seed_chunks_align_with_entries() -> None:
+    """One Q&A entry per chunk: a character window used to cut answers in half."""
+    from app.main import store
+
+    chunks = store._chunks
+    assert len(chunks) == 20
+    for expected, chunk in enumerate(chunks, start=1):
+        assert chunk.text.startswith(f"## {expected} ·")
+
+
+def test_chat_replays_recorded_stream_for_same_request_id() -> None:
+    payload = {"message": "Agent 怎么防止陷入死循环？", "request_id": "idem-case-1"}
+
+    first, first_headers = _read_chat(payload)
+    assert "x-idempotent-replay" not in {k.lower() for k in first_headers}
+
+    second, second_headers = _read_chat(payload)
+    assert second_headers.get("x-idempotent-replay") == "true"
+    assert second == first, "replay must reproduce the original event stream byte for byte"
+
+
+def test_chat_without_request_id_is_not_cached() -> None:
+    payload = {"message": "缓存该放在哪一层？"}
+    first, first_headers = _read_chat(payload)
+    second, second_headers = _read_chat(payload)
+
+    assert "x-idempotent-replay" not in {k.lower() for k in first_headers}
+    assert "x-idempotent-replay" not in {k.lower() for k in second_headers}
+    assert second, "stream should still produce events"

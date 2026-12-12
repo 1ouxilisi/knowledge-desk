@@ -1,0 +1,22 @@
+[
+  {"query": "一篇很长的文档，我该按字数硬切还是按段落意思切", "expect_id": 1},
+  {"query": "每个片段留多少字比较合适，切太碎会出什么问题", "expect_id": 2},
+  {"query": "markdown 里的表格和代码段被切开之后结构就散了，怎么处理", "expect_id": 3},
+  {"query": "光用向量搜词不够准，为什么还要再做字面匹配", "expect_id": 4},
+  {"query": "选 embedding 模型是不是参数越大效果越好", "expect_id": 5},
+  {"query": "怎么证明我的检索环节真的有效，而不是自我感觉良好", "expect_id": 6},
+  {"query": "中文提问怎么才能搜到英文写的资料", "expect_id": 7},
+  {"query": "召回之后还要不要再排一遍，这一步什么时候才必要", "expect_id": 8},
+  {"query": "精排用大模型打分和用专门的 rerank 模型哪个更划算", "expect_id": 9},
+  {"query": "模型老是编造资料里根本没有的内容，怎么压下去", "expect_id": 10},
+  {"query": "把所有召回结果都塞进 prompt 会有副作用吗", "expect_id": 11},
+  {"query": "让答案带出处编号，怎么设计才不会指错地方", "expect_id": 12},
+  {"query": "async 接口里直接调用阻塞的 SDK 会卡住整个服务吗", "expect_id": 13},
+  {"query": "用户重复点击导致扣了两次额度，后端应该怎么防", "expect_id": 14},
+  {"query": "调模型超时了要不要立刻重试，重试会不会把对方打挂", "expect_id": 15},
+  {"query": "同样的提问反复出现，值不值得缓存，缓存哪一层", "expect_id": 16},
+  {"query": "工具调用报错之后 Agent 应该怎么收场", "expect_id": 17},
+  {"query": "Agent 一直重复调用同一个工具停不下来", "expect_id": 18},
+  {"query": "什么时候才真的需要拆成多个 Agent 协作", "expect_id": 19},
+  {"query": "数据量不大的时候还需要专门部署向量数据库吗", "expect_id": 20}
+]

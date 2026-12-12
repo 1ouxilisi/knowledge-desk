@@ -20,8 +20,9 @@ import asyncio
 import json
 import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -33,6 +34,7 @@ from .config import settings
 from .ingest import UnsupportedFile, parse_upload
 from .rag.llm import build_provider
 from .rerank import rerank as rerank_candidates
+from .seed import load_seed_pieces
 from .store import KnowledgeStore
 
 BASE_DIR = Path(__file__).resolve().parent          # backend/app
@@ -60,34 +62,22 @@ app.add_middleware(
 # --------------------------------------------------------------------- seed
 
 def seed_from_items() -> None:
-    """Load the bundled Q&A corpus as one readable document."""
+    """Load the bundled Q&A corpus as one document, one chunk per entry.
+
+    The corpus is already structured: each JSON object is a self-contained
+    question/answer pair. Splitting it with a character window afterwards would
+    cut answers in half — an earlier build did exactly that, and chunk 1 began
+    with the tail of entry 1's explanation. Structure-aware chunking here means
+    "respect the structure you were given", not "guess the structure".
+    """
     if store.stats()["documents"] > 0:
         return
 
     for path, title in SEED_CANDIDATES:
         if not path.is_file():
             continue
-        items = json.loads(path.read_text(encoding="utf-8"))
-        blocks = [f"# {title}", ""]
-        for item in items:
-            blocks.append(f"## {item.get('id')} · {item.get('question', '').strip()}")
-            meta = f"Category: {item.get('category', '-')} · Difficulty: {item.get('difficulty', '-')}"
-            blocks.append(meta)
-            options = item.get("options") or []
-            if options:
-                letters = "ABCD"
-                rendered = "; ".join(
-                    f"{letters[i] if i < len(letters) else i + 1}) {opt}"
-                    for i, opt in enumerate(options)
-                )
-                blocks.append(f"Options: {rendered}")
-            blocks.append(f"Answer: {item.get('answer', '')}")
-            explanation = item.get("explanation", "")
-            if explanation:
-                blocks.append(f"Why: {explanation}")
-            blocks.append("")
-        text = "\n".join(blocks)
-        store.add_document(title, text, source=f"seed:{path.name}")
+        pieces = load_seed_pieces(path)
+        store.add_document(title, "\n\n".join(pieces), source=f"seed:{path.name}", pieces=pieces)
         return
 
 
@@ -99,6 +89,31 @@ seed_from_items()
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     history: List[Dict[str, str]] = Field(default_factory=list)
+    # Client-generated idempotency key. Retrying with the same id replays the
+    # original event stream instead of billing a second LLM round trip.
+    request_id: Optional[str] = Field(default=None, max_length=64)
+
+
+# Idempotency state. Bounded so a stream of distinct keys cannot grow without
+# limit; the oldest entries are evicted first, which is the right trade-off for
+# a retry window measured in seconds, not days.
+_IDEMPOTENCY_LIMIT = 128
+_idem_lock = threading.Lock()
+_idem_cache: "OrderedDict[str, List[Tuple[str, Dict[str, Any]]]]" = OrderedDict()
+_idem_inflight: Dict[str, threading.Event] = {}
+
+
+def _idem_store(request_id: str, events: List[Tuple[str, Dict[str, Any]]]) -> None:
+    with _idem_lock:
+        _idem_cache[request_id] = list(events)
+        _idem_cache.move_to_end(request_id)
+        while len(_idem_cache) > _IDEMPOTENCY_LIMIT:
+            _idem_cache.popitem(last=False)
+
+
+async def _replay_events(events: List[Tuple[str, Dict[str, Any]]]):
+    for event, data in events:
+        yield sse(event, data)
 
 
 def sse(event: str, data: Dict[str, Any]) -> str:
@@ -186,12 +201,49 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
     query = req.message.strip()
     generation_question = _compose_question(req.message, req.history)
 
+    # --- idempotency ------------------------------------------------------
+    # A double-click or a client retry must not cost a second generation.
+    # Identical request_id -> replay the recorded stream. If the first request
+    # is still running, wait for it instead of racing it.
+    request_id = (req.request_id or "").strip()
+    if request_id:
+        with _idem_lock:
+            cached = _idem_cache.get(request_id)
+            if cached is not None:
+                return StreamingResponse(
+                    _replay_events(cached),
+                    media_type="text/event-stream",
+                    headers={"Cache-Control": "no-cache", "X-Idempotent-Replay": "true"},
+                )
+            waiter = _idem_inflight.get(request_id)
+            owns_key = waiter is None
+            if owns_key:
+                waiter = threading.Event()
+                _idem_inflight[request_id] = waiter
+        if not owns_key:
+            await asyncio.to_thread(waiter.wait, 60)
+            with _idem_lock:
+                cached = _idem_cache.get(request_id)
+            if cached is not None:
+                return StreamingResponse(
+                    _replay_events(cached),
+                    media_type="text/event-stream",
+                    headers={"Cache-Control": "no-cache", "X-Idempotent-Replay": "true"},
+                )
+            # The first attempt died without recording anything; take over.
+            with _idem_lock:
+                waiter = threading.Event()
+                _idem_inflight[request_id] = waiter
+
     async def event_stream():
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue = asyncio.Queue()
         started = time.perf_counter()
+        recorded: List[Tuple[str, Dict[str, Any]]] = []
 
         def emit(event: str, data: Dict[str, Any]) -> None:
+            if request_id:
+                recorded.append((event, data))
             loop.call_soon_threadsafe(queue.put_nowait, (event, data))
 
         def work() -> None:
@@ -243,6 +295,14 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
             except Exception as exc:  # surface failures instead of a hung stream
                 emit("error", {"message": f"{type(exc).__name__}: {exc}"})
             finally:
+                # Record before releasing waiters so a replay can never observe
+                # a released key with no cached stream behind it.
+                if request_id:
+                    _idem_store(request_id, recorded)
+                    with _idem_lock:
+                        settled = _idem_inflight.pop(request_id, None)
+                    if settled is not None:
+                        settled.set()
                 loop.call_soon_threadsafe(queue.put_nowait, None)
 
         threading.Thread(target=work, daemon=True).start()

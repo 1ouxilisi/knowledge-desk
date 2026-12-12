@@ -87,16 +87,54 @@ class OpenAICompatEmbeddingProvider(EmbeddingProvider):
         return [_normalize(item["embedding"]) for item in data["data"]]
 
 
+class LocalEmbeddingProvider(EmbeddingProvider):
+    """Sentence-transformers model loaded from local disk or the HF hub.
+
+    Not the default: it pulls torch (~1 GB installed) and is too heavy for a
+    512 MB free instance. It exists for offline evaluation and for machines
+    that would rather not send documents to a third-party API.
+    """
+
+    name = "local"
+
+    def __init__(self, model_name: str, cache_dir: str = ""):
+        self.model_name = model_name
+        self._cache_dir = cache_dir or None
+        self._model = None
+
+    def _load(self):
+        if self._model is None:
+            from sentence_transformers import SentenceTransformer
+
+            self._model = SentenceTransformer(self.model_name, cache_folder=self._cache_dir)
+        return self._model
+
+    def embed(self, texts: Sequence[str]) -> List[List[float]]:
+        if not texts:
+            return []
+        model = self._load()
+        vectors = model.encode(list(texts), normalize_embeddings=True, batch_size=32)
+        return [[float(x) for x in vector] for vector in vectors]
+
+
 def build_embedding_provider() -> EmbeddingProvider:
     """Choose an embedding provider from environment variables.
 
-    Uses the API provider only when both ``RAG_API_KEY`` and
-    ``RAG_EMBEDDING_MODEL`` are set; otherwise falls back to the hashing
-    placeholder so the vector path still runs offline.
+    Order of precedence:
+
+    1. ``RAG_API_KEY`` + ``RAG_EMBEDDING_MODEL`` -> OpenAI-compatible API.
+    2. ``RAG_LOCAL_EMBEDDING`` -> local sentence-transformers model
+       (e.g. ``BAAI/bge-small-zh-v1.5``).
+    3. Hashing placeholder so the vector path still runs with no model and
+       no key. Its vectors are bag-of-tokens, not semantics.
     """
     api_key = os.environ.get("RAG_API_KEY", "").strip()
     model = os.environ.get("RAG_EMBEDDING_MODEL", "").strip()
     if api_key and model:
         base_url = os.environ.get("RAG_BASE_URL", "https://api.openai.com/v1").strip()
         return OpenAICompatEmbeddingProvider(base_url, api_key, model)
+    local_model = os.environ.get("RAG_LOCAL_EMBEDDING", "").strip()
+    if local_model:
+        cache_dir = os.environ.get("RAG_EMBEDDING_CACHE", "").strip()
+        return LocalEmbeddingProvider(local_model, cache_dir)
     return HashEmbeddingProvider()
