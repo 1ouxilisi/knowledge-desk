@@ -121,6 +121,12 @@ def _condense(entry: str) -> str:
 # and deliberately does NOT separate "related topic, missing detail" — a 0.444
 # question about retrieval weights is on-topic but unanswered, and no single
 # score threshold can tell those two apart.
+# Two alternative signals were measured and rejected (23 covered / 6 uncovered
+# questions): sentence-level max cosine (covered 0.572-0.950, uncovered
+# 0.304-0.672) and top1-top2 margin (covered 0.005-0.263, uncovered
+# 0.005-0.049). Both overlap, so any cutoff that drops the 0.444 question also
+# drops a real one at 0.572. A cross-encoder (query and passage scored together,
+# i.e. the llm_rerank path) is the honest next step; it is untested without a key.
 MIN_COVERAGE = 0.35
 
 NO_ANSWER = "知识库里没有找到相关内容。换个问法，或者上传一份覆盖这个问题的文档。"
