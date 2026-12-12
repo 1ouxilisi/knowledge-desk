@@ -50,7 +50,11 @@ def _result_to_contexts(tool: str, result: ToolResult) -> List[Dict[str, Any]]:
     payload = result.payload or {}
     if tool == "search_knowledge":
         return [
-            {"title": item.get("title") or "知识库", "text": item.get("text", "")}
+            {
+                "title": item.get("title") or "知识库",
+                "text": item.get("text", ""),
+                "score": item.get("score"),
+            }
             for item in payload.get("items", [])
         ]
     if tool == "doc_stats":

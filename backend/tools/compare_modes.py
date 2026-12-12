@@ -69,7 +69,8 @@ CASES: List[Dict[str, Any]] = [
         "q": "混合检索的权重怎么定？",
         "must": ["评测", "0.6", "权重"],
         "kind": "retrieval",
-        "note": "普通检索题",
+        "in_corpus": False,
+        "note": "语料第 4 条只写了融合方式，没写权重——这题实际超纲",
     },
     {
         "q": "怎么做检索评测？",
@@ -81,7 +82,20 @@ CASES: List[Dict[str, Any]] = [
         "q": "多轮对话里检索要注意什么？",
         "must": ["历史", "当前", "指代"],
         "kind": "retrieval",
-        "note": "普通检索题",
+        "in_corpus": False,
+        "note": "全库没有一句讲多轮/历史/指代——超纲",
+    },
+    {
+        "q": "你们公司融资到第几轮了？",
+        "must": ["没有找到", "没有相关"],
+        "kind": "refusal",
+        "note": "完全无关，正确行为是拒答而不是硬答最接近的一段",
+    },
+    {
+        "q": "Kubernetes 的 Pod 怎么调度？",
+        "must": ["没有找到", "没有相关"],
+        "kind": "refusal",
+        "note": "技术相关但语料不覆盖，同样应拒答",
     },
 ]
 
@@ -128,14 +142,23 @@ def main() -> int:
 
     print(f"{'类型':<11}{'问题':<26}{'普通':<6}{'Agent':<6}")
     for case, plain, agent, p_ok, a_ok in rows:
-        q = case["q"][:24] + ("…" if len(case["q"]) > 24 else "")
-        print(f"{case['kind']:<11}{q:<26}{'✓' if p_ok else '✗':<6}{'✓' if a_ok else '✗'}")
+        q = case["q"][:22] + ("…" if len(case["q"]) > 22 else "")
+        tag = case["kind"] if case.get("in_corpus", True) else "out-of-scope"
+        print(f"{tag:<13}{q:<26}{'✓' if p_ok else '✗':<6}{'✓' if a_ok else '✗'}")
 
-    for kind in ("fact", "retrieval"):
-        group = [r for r in rows if r[0]["kind"] == kind]
+    groups = [
+        ("fact", lambda c: c["kind"] == "fact"),
+        ("retrieval·语料内", lambda c: c["kind"] == "retrieval" and c.get("in_corpus", True)),
+        ("retrieval·超纲", lambda c: c["kind"] == "retrieval" and not c.get("in_corpus", True)),
+        ("refusal", lambda c: c["kind"] == "refusal"),
+    ]
+    for label, pred in groups:
+        group = [r for r in rows if pred(r[0])]
+        if not group:
+            continue
         p = sum(1 for r in group if r[3])
         a = sum(1 for r in group if r[4])
-        print(f"\n{kind:<10}普通 {p}/{len(group)}　Agent {a}/{len(group)}")
+        print(f"\n{label:<16}普通 {p}/{len(group)}　Agent {a}/{len(group)}")
 
     if args.show:
         print("\n--- 答案片段 ---")

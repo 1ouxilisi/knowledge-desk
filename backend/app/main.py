@@ -279,8 +279,18 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
                 )
 
                 emit("stage", {"stage": "generate", "label": "生成回答"})
+                # Carry the *first-stage* score, not the rerank score: rerank
+                # rescales to 0-10 (or heuristics), which cannot be compared to
+                # a fixed coverage threshold. The retrieval score is 0-1 and is
+                # the only number here that means "how close was the corpus".
+                first_stage = {chunk.id: score for chunk, score in retrieved}
                 contexts = [
-                    {"title": c.doc_title, "text": c.text} for c, _ in kept
+                    {
+                        "title": c.doc_title,
+                        "text": c.text,
+                        "score": round(first_stage.get(c.id, score), 3),
+                    }
+                    for c, score in kept
                 ]
                 for delta in provider.generate_stream(generation_question, contexts):
                     emit("token", {"delta": delta})

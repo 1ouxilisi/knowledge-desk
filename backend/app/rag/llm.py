@@ -115,6 +115,17 @@ def _condense(entry: str) -> str:
     return _truncate_sentence(_clean_markdown(entry), 280)
 
 
+# Measured on this corpus (20 seed entries, bge-small-zh, mixed 0.6/0.4):
+# questions the corpus covers score 0.546-0.715 on the first stage, questions it
+# does not cover score 0.248-0.444. 0.35 separates "unrelated" from "related",
+# and deliberately does NOT separate "related topic, missing detail" — a 0.444
+# question about retrieval weights is on-topic but unanswered, and no single
+# score threshold can tell those two apart.
+MIN_COVERAGE = 0.35
+
+NO_ANSWER = "知识库里没有找到相关内容。换个问法，或者上传一份覆盖这个问题的文档。"
+
+
 class MockProvider:
     """Offline provider: extractive answer from the best retrieved passage."""
 
@@ -122,8 +133,14 @@ class MockProvider:
 
     def generate(self, question: str, contexts: List[Dict[str, Any]]) -> str:
         if not contexts:
-            return "知识库里没有找到相关内容。换个问法，或者上传一份覆盖这个问题的文档。"
+            return NO_ANSWER
         top = contexts[0]
+        score = top.get("score")
+        # Extractive mode cannot tell "this passage states the answer" from
+        # "this passage is about the same topic". Without this guard it will
+        # confidently quote an adjacent passage, which is worse than saying so.
+        if isinstance(score, (int, float)) and score < MIN_COVERAGE:
+            return NO_ANSWER
         body = (top.get("text") or top.get("answer") or "").strip()
         title = (top.get("title") or "").strip()
         # Agent tool output is not a retrieved passage. Prefixing it with
