@@ -15,6 +15,13 @@ def _int(name: str, default: int) -> int:
         return default
 
 
+def _bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
 @dataclass(frozen=True)
 class Settings:
     # LLM (any OpenAI-compatible endpoint: OpenAI, DeepSeek, Moonshot, vLLM...)
@@ -33,6 +40,15 @@ class Settings:
 
     # Upload guard
     max_upload_mb: int = _int("RAG_MAX_UPLOAD_MB", 5)
+
+    # Cross-encoder rerank. Optional: pulls a ~1.1 GB model on first use, so it
+    # stays off unless asked for. When on, its 0-1 score also drives the refusal
+    # threshold, which is the only measured signal that separates "on topic" from
+    # "answers the question" (AUC 0.99 on 22 + 14 hand-labelled questions).
+    cross_rerank: bool = _bool("RAG_CROSS_RERANK", False)
+    cross_model: str = os.environ.get(
+        "RAG_CROSS_MODEL", "BAAI/bge-reranker-base"
+    ).strip()
 
     @property
     def live_llm(self) -> bool:

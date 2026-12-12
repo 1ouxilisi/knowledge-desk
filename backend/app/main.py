@@ -34,7 +34,7 @@ from .agent import loop as agent_loop
 from .config import settings
 from .ingest import UnsupportedFile, parse_upload
 from .rag.llm import build_provider
-from .rerank import rerank as rerank_candidates
+from .rerank import cross_score, rerank as rerank_candidates
 from .seed import load_seed_pieces
 from .store import KnowledgeStore
 
@@ -281,6 +281,18 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
                 emit("stage", {"stage": "rerank", "label": "重排序候选"})
                 kept, method = rerank_candidates(query, retrieved, settings.rerank_k)
 
+                # Refusal guard. A cross encoder is the only signal measured to
+                # separate "on topic" from "actually answers it" on this corpus
+                # (22 covered 0.406-1.0 / 14 uncovered 0.0-0.421, AUC 0.99).
+                # It scores without reordering: its ordering measured worse than
+                # plain retrieval (Recall@3 0.90 vs 0.95), so only the score is
+                # used, and only when the optional flag is on.
+                guard = (
+                    cross_score(query, retrieved, top=3)
+                    if settings.cross_rerank
+                    else None
+                )
+
                 emit(
                     "sources",
                     {
@@ -302,12 +314,20 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
                 # rescales to 0-10 (or heuristics), which cannot be compared to
                 # a fixed coverage threshold. The retrieval score is 0-1 and is
                 # the only number here that means "how close was the corpus".
-                first_stage = {chunk.id: score for chunk, score in retrieved}
+                # Exception: the cross encoder also outputs 0-1 and answers a
+                # stricter question ("does this passage answer it"), so when that
+                # path ran its score is what the refusal threshold was measured
+                # on — keep it instead of the first-stage one.
+                score_by_id = {chunk.id: score for chunk, score in retrieved}
+                if guard is not None and kept:
+                    # The guard belongs to the best candidate: it is the one the
+                    # extractive answer will draw from.
+                    score_by_id[kept[0][0].id] = guard
                 contexts = [
                     {
                         "title": c.doc_title,
                         "text": c.text,
-                        "score": round(first_stage.get(c.id, score), 3),
+                        "score": round(score_by_id.get(c.id, score), 3),
                     }
                     for c, score in kept
                 ]

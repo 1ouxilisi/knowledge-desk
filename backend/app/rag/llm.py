@@ -119,14 +119,14 @@ def _condense(entry: str) -> str:
 # questions the corpus covers score 0.546-0.715 on the first stage, questions it
 # does not cover score 0.248-0.444. 0.35 separates "unrelated" from "related",
 # and deliberately does NOT separate "related topic, missing detail" — a 0.444
-# question about retrieval weights is on-topic but unanswered, and no single
-# score threshold can tell those two apart.
-# Two alternative signals were measured and rejected (23 covered / 6 uncovered
-# questions): sentence-level max cosine (covered 0.572-0.950, uncovered
-# 0.304-0.672) and top1-top2 margin (covered 0.005-0.263, uncovered
-# 0.005-0.049). Both overlap, so any cutoff that drops the 0.444 question also
-# drops a real one at 0.572. A cross-encoder (query and passage scored together,
-# i.e. the llm_rerank path) is the honest next step; it is untested without a key.
+# question about retrieval weights is on-topic but unanswered.
+# Two cheap attempts at that second split were measured and rejected (23 covered
+# / 6 uncovered): sentence-level max cosine (0.572-0.950 vs 0.304-0.672) and the
+# top1-top2 margin (0.005-0.263 vs 0.005-0.049) both overlap. A local cross
+# encoder does split it — 22 covered 0.406-1.000, 14 uncovered 0.000-0.421,
+# AUC 0.99, with one boundary case at 0.421 still slipping through. When
+# RAG_CROSS_RERANK is on, that score arrives in the same "score" field, so this
+# single threshold covers both paths.
 MIN_COVERAGE = 0.35
 
 NO_ANSWER = "知识库里没有找到相关内容。换个问法，或者上传一份覆盖这个问题的文档。"

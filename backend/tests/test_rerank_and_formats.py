@@ -86,6 +86,48 @@ def test_empty_candidates_report_none() -> None:
     assert method == "none"
 
 
+class _FakeCross:
+    """Stands in for the ~1.1 GB model: fixed joint scores, no download."""
+
+    def predict(self, pairs, batch_size=None, show_progress_bar=None):
+        return [0.1, 0.9, 0.3, 0.2, 0.0, 0.0][: len(pairs)]
+
+
+def _cross_settings(monkeypatch) -> None:
+    monkeypatch.setattr(
+        rerank_module,
+        "settings",
+        replace(settings, api_key="", cross_rerank=True),
+    )
+
+
+def test_cross_score_returns_best_joint_score(monkeypatch) -> None:
+    _cross_settings(monkeypatch)
+    monkeypatch.setattr(rerank_module, "_cross_model", lambda: _FakeCross())
+
+    score = rerank_module.cross_score("检索怎么做", _candidates(), top=3)
+
+    # 假模型给 c1 最高分，守卫应取最大值而不是第一段
+    assert score == pytest.approx(0.9)
+
+
+def test_cross_score_missing_model_returns_none(monkeypatch) -> None:
+    _cross_settings(monkeypatch)
+    monkeypatch.setattr(rerank_module, "_cross_model", lambda: None)
+
+    assert rerank_module.cross_score("检索怎么做", _candidates()) is None
+
+
+def test_cross_flag_does_not_change_rerank_order(monkeypatch) -> None:
+    _cross_settings(monkeypatch)
+    monkeypatch.setattr(rerank_module, "_cross_model", lambda: _FakeCross())
+
+    _, method = rerank_module.rerank("检索怎么做", _candidates(), keep=3)
+
+    # 实测交叉编码器排序更差，所以它只做守卫，不许接管重排
+    assert method == "heuristic"
+
+
 _BODY = "检索负责召回，重排负责精度，两阶段配合才能把噪声挡在上下文之外。" * 6
 
 
