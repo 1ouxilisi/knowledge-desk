@@ -107,6 +107,21 @@ npm run dev
 
 生产模式：`cd frontend && npm run build`，后端会自动托管 `frontend/dist`，单端口 8101 直接访问。
 
+想要真语义向量，二选一（不配就是哈希占位，评测里 0.600 那一档）：
+
+```bash
+# A. 本地模型，离线、免费，但要装 torch（约 1 GB）
+pip install sentence-transformers
+RAG_LOCAL_EMBEDDING=BAAI/bge-small-zh-v1.5 RAG_EMBEDDING_CACHE=~/.cache/hf \
+  uvicorn app.main:app --port 8101
+
+# B. 任意 OpenAI 兼容的 /embeddings 端点，生产推荐（不占本地内存）
+RAG_API_KEY=sk-xxx RAG_BASE_URL=https://api.siliconflow.cn/v1 \
+  RAG_EMBEDDING_MODEL=BAAI/bge-m3 uvicorn app.main:app --port 8101
+```
+
+启动后看 `/api/status` 的 `embedding` 字段：`hash` 是占位，`local` 或 `api` 才是真语义。
+
 ## 部署
 
 ```bash
