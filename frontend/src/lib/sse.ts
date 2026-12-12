@@ -1,11 +1,18 @@
-import type { Source, Stage } from "./types";
+import type { ChatMode, PlanStep, Source, Stage, ToolTrace } from "./types";
 
 export type ChatHandlers = {
   onStage?: (stage: Stage, label: string) => void;
   onRetrieved?: (count: number, elapsed: number) => void;
   onSources?: (items: Source[], method: string) => void;
   onToken?: (delta: string) => void;
-  onDone?: (payload: { elapsed_ms: number; mode: string; citations: string[] }) => void;
+  onPlan?: (planner: string, steps: PlanStep[], stopped: string) => void;
+  onTool?: (trace: ToolTrace) => void;
+  onDone?: (payload: {
+    elapsed_ms: number;
+    mode: string;
+    citations: string[];
+    planner?: string;
+  }) => void;
   onError?: (message: string) => void;
 };
 
@@ -20,13 +27,14 @@ type SseFrame = { event: string; data: unknown };
  */
 export function streamChat(
   body: { message: string; history: { role: string; content: string }[] },
-  handlers: ChatHandlers
+  handlers: ChatHandlers,
+  mode: ChatMode = "fast"
 ): () => void {
   const controller = new AbortController();
 
   (async () => {
     try {
-      const response = await fetch("/api/chat", {
+      const response = await fetch(mode === "agent" ? "/api/agent" : "/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -107,11 +115,22 @@ function dispatch(frame: SseFrame, handlers: ChatHandlers): void {
     case "token":
       handlers.onToken?.(String(payload.delta ?? ""));
       break;
+    case "plan":
+      handlers.onPlan?.(
+        String(payload.planner ?? ""),
+        (payload.steps as PlanStep[]) ?? [],
+        String(payload.stopped ?? "")
+      );
+      break;
+    case "tool":
+      handlers.onTool?.(payload as unknown as ToolTrace);
+      break;
     case "done":
       handlers.onDone?.({
         elapsed_ms: Number(payload.elapsed_ms ?? 0),
         mode: String(payload.mode ?? ""),
         citations: (payload.citations as string[]) ?? [],
+        planner: payload.planner ? String(payload.planner) : undefined,
       });
       break;
     case "error":

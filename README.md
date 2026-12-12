@@ -26,13 +26,18 @@
 
 ```
 浏览器 (React + TS)
-   │  POST /api/chat  ── SSE ──▶  stage / retrieved / sources / token / done
+   │  POST /api/chat   ── SSE ──▶  stage / retrieved / sources / token / done
+   │  POST /api/agent  ── SSE ──▶  以上事件 + plan / tool
    ▼
 FastAPI
    ├─ ingest.py    解析 (.md/.txt/.csv/.json/.pdf) → 结构优先切分 + 重叠
    ├─ store.py     文档存储 + 混合索引（稠密向量 0.6 + 词法 TF-IDF 0.4）
    ├─ rerank.py    二阶段重排（LLM 打分，失败退回启发式）
-   └─ rag/llm.py   任 OpenAI 兼容端点；无 key 时走离线抽取式
+   ├─ rag/llm.py   任 OpenAI 兼容端点；无 key 时走离线抽取式
+   └─ agent/       先规划，再调工具，最后生成
+        ├─ tools.py    检索 / 统计 / 文档清单 / 算术，四个确定性工具
+        ├─ planner.py  模型规划（JSON）或规则路由，二选一
+        └─ loop.py     执行、去重、兜底
 ```
 
 技术栈：FastAPI · Pydantic · React 18 · TypeScript · Vite · Tailwind。
@@ -62,6 +67,9 @@ embedding 和上游模型调用都是同步 I/O。直接在 `async def` 里调�
 **7. 按结构切，而不是先拼再切。**
 种子语料本身就是结构化的：每条是一个独立的问答对。早期版本把 20 条拼成一个大文档再按 450 字切，结果第 2 块的第一个字是「10% 到 20%。」——上一条的答案尾巴。切分的原则不是切得均匀，是保证**每一块单独拿出来仍然完整**；作者已经给好的结构（JSON 条目、标题、段落）比任何启发式都可靠。上传的文件没有这种结构，才回落到字符窗口 + overlap。
 
+**8. Agent 的三条边界写在代码里，不写在提示词里。**
+最多 3 次工具调用；同一组 `(工具, 参数)` 第二次出现就中断；如果所有步骤都失败，退回收敛到一次普通检索。这三条都不是 prompt 约束——prompt 在长上下文里会被稀释，`if` 不会。第三道尤其重要：Agent 失败时不能比它替代的 RAG 更差，所以兜底是「退回检索」，不是「返回空」。
+
 ---
 
 ## 检索评测
@@ -88,6 +96,39 @@ python tools/eval_retrieval.py --local        # 含本地 bge-small-zh
 3. **混合的价值要在真嵌入之后才成立。** 语义负责同义改写，词法负责专名和编号，两者互补才有 0.850 / 0.892。
 
 第 11 条「把所有召回结果都塞进 prompt 会有副作用吗」是所有策略共同的漏项——语义模型把它分给了第 6、8、16 条（评估、重排、缓存），说明这题和邻近几条在语义空间里确实挤在一起，属于需要靠重排或更细语料解决的问题，不是换 embedding 能修的。
+
+---
+
+## Agent 一层
+
+`/api/agent` 在生成之前多了一段：先规划，再调工具，最后才把工具结果交给模型。`/api/chat` 完全不变，两条链路并列。
+
+**四个工具**（`backend/app/agent/tools.py`）
+
+| 工具 | 参数 | 作用 |
+|---|---|---|
+| `search_knowledge` | `query`, `top_k` | 走同一套混合检索，返回片段与分数 |
+| `doc_stats` | — | 文档数、片段数、字符数、当前向量方式 |
+| `list_sources` | `limit` | 有哪些文档、各多少段、来源 |
+| `calc` | `expression` | 只接受数字与 `+ - * / % **`，AST 求值，不走 `eval` |
+
+**两条规划路径**
+
+- 配了 `RAG_API_KEY`：让模型输出 JSON 计划（`{"steps":[{"tool","args","why"}]}`），最多 3 步，解析失败自动退回规则；
+- 没配：关键词路由，只出 1 步。
+
+规则路由是刻意做笨的。「20 条里有 6 条」剥掉中文只剩 `20  6`，这不是算式，所以它不会去调 `calc`——**宁可回答「我去查一下」，也不给一个自信的错数**。
+
+**SSE 事件**（在原有五个之外）
+
+| 事件 | 载荷 |
+|---|---|
+| `plan` | `planner`（llm/rule）、`steps[{tool,why,args}]`、`stopped` |
+| `tool` | `index`、`tool`、`args`、`ok`、`summary`、`elapsed_ms` |
+
+前端在「Agent 模式」下把这两个事件渲染成执行计划卡片：哪一步、调了什么、返回什么、几毫秒。`stopped` 会说明是正常完成（`completed`）、重复被拦（`repeat`）还是全部失败后退回检索（`fallback_search`）。
+
+实测（本地语义模式，20 条种子语料）：统计类问题 `0.04s` 一次工具调用完成；语义检索类问题 `0.13s`，最高分 0.64。测试从 12 项增加到 21 项，新增覆盖重复调用中断、全失败兜底、未知工具不崩、事件顺序。
 
 ---
 
@@ -155,18 +196,21 @@ docker run -p 8100:8100 -e RAG_API_KEY=sk-xxx knowledge-desk
 - `POST /api/documents` — 上传并索引（multipart）
 - `DELETE /api/documents/{id}` — 删除并重建索引
 - `POST /api/chat` — SSE 流式问答
+- `POST /api/agent` — SSE 流式问答，生成前先规划并调用工具
 
-SSE 事件：`stage`（检索/重排/生成）→ `retrieved`（召回数、耗时）→ `sources`（含重排方法）→ `token`（逐块增量）→ `done`（总耗时、模式、引用 id）。
+`/api/chat` 事件：`stage`（检索/重排/生成）→ `retrieved`（召回数、耗时）→ `sources`（含重排方法）→ `token`（逐块增量）→ `done`（总耗时、模式、引用 id）。
+
+`/api/agent` 在 `stage` 之后多两个事件：`plan`（规划器与步骤）和每个工具一条 `tool`（是否成功、摘要、耗时），其余事件相同。
 
 **幂等**：请求体可带 `request_id`（客户端生成，≤64 字符）。同一个 id 第二次到达时不会重新跑管线，而是**逐字节重放**第一次的事件流，响应头带 `X-Idempotent-Replay: true`；如果第一次还在跑，第二个请求会等它结束再重放。这对上「用户重复点击 / 网关超时重试」这类场景——AI 接口贵且慢，重复计费比重复查询严重得多。缓存是进程内 LRU，128 条，重启即清。
 
 ## 测试
 
 ```bash
-cd backend && python -m pytest tests -q     # 12 passed
+cd backend && python -m pytest tests -q     # 21 passed
 ```
 
-覆盖：切分边界、超长段硬切、短文本整段、索引进出、空文档报错、健康与状态、种子块与条目一一对齐、SSE 事件顺序、同名 `request_id` 的流重放、无 `request_id` 时不缓存、上传删除、非法类型 415。
+覆盖：切分边界、超长段硬切、短文本整段、索引进出、空文档报错、健康与状态、种子块与条目一一对齐、SSE 事件顺序、同名 `request_id` 的流重放、无 `request_id` 时不缓存、上传删除、非法类型 415；以及 Agent 侧的四类：`calc` 拒绝非算式输入、意图路由不瞎猜算术、重复调用被中断、全部工具失败退回收敛、未知工具不抛异常、`/api/agent` 事件顺序。
 
 ## 已知限制
 
@@ -177,6 +221,9 @@ cd backend && python -m pytest tests -q     # 12 passed
 - 没有鉴权和限流，公网部署前必须加
 - 中文分词按字符切，没有引入 jieba；在中文语料上词法那一路的精度还可以，但专有名词仍建议加自定义词典
 - 评测集只有 20 条，且由我自己编写——它足以暴露方案之间的相对差异，不足以代表真实流量分布
+- Agent 的工具集是固定的四个，没有开放注册；要加工具得改 `build_registry`，这是有意的收敛
+- 规则规划只认少量中文意图词，英文提问会全部落到检索那一路；模型规划没有这个问题
+- `/api/agent` 不支持 `request_id` 幂等重放（`/api/chat` 支持），因为带工具调用的重放语义还没想清楚
 
 ## 换成你自己的语料
 

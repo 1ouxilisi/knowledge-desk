@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Chat from "./components/Chat";
 import Docs from "./components/Docs";
 import { streamChat } from "./lib/sse";
-import type { Doc, Message, Status } from "./lib/types";
+import type { ChatMode, Doc, Message, Status } from "./lib/types";
 
 let sequence = 0;
 const nextId = () => `${Date.now().toString(36)}-${sequence++}`;
@@ -12,6 +12,7 @@ export default function App() {
   const [docs, setDocs] = useState<Doc[]>([]);
   const [status, setStatus] = useState<Status | null>(null);
   const [streaming, setStreaming] = useState(false);
+  const [mode, setMode] = useState<ChatMode>("fast");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const abortRef = useRef<(() => void) | null>(null);
 
@@ -52,26 +53,35 @@ export default function App() {
           id: assistantId,
           role: "assistant",
           content: "",
-          stage: "retrieve",
+          stage: mode === "agent" ? null : "retrieve",
           streaming: true,
+          agent: mode === "agent",
         },
       ]);
       setStreaming(true);
 
       abortRef.current = streamChat({ message: text, history }, {
-        onStage: (stage) => patch(assistantId, (item) => ({ ...item, stage })),
+        onStage: (stage) =>
+          patch(assistantId, (item) => (item.agent ? item : { ...item, stage })),
+        onPlan: (planner, steps) =>
+          patch(assistantId, (item) => ({ ...item, planner, steps })),
+        onTool: (trace) =>
+          patch(assistantId, (item) => ({
+            ...item,
+            tools: [...(item.tools ?? []), trace],
+          })),
         onRetrieved: (count) => patch(assistantId, (item) => ({ ...item, retrieved: count })),
         onSources: (sources, method) =>
           patch(assistantId, (item) => ({ ...item, sources, method })),
         onToken: (delta) =>
           patch(assistantId, (item) => ({ ...item, content: item.content + delta })),
-        onDone: ({ elapsed_ms, mode }) => {
+        onDone: ({ elapsed_ms, mode: modelName }) => {
           patch(assistantId, (item) => ({
             ...item,
             streaming: false,
             stage: null,
             elapsed: elapsed_ms,
-            mode,
+            mode: modelName,
           }));
           setStreaming(false);
         },
@@ -84,9 +94,9 @@ export default function App() {
           }));
           setStreaming(false);
         },
-      });
+      }, mode);
     },
-    [messages, patch]
+    [messages, patch, mode]
   );
 
   const stop = useCallback(() => {
@@ -132,7 +142,7 @@ export default function App() {
         </button>
         <span className="text-[12px] font-semibold text-ink-900">Knowledge Desk</span>
         <span className="rounded bg-accent-50 px-1.5 py-0.5 font-mono text-[10px] text-accent-600">
-          RAG · SSE
+          {mode === "agent" ? "AGENT · SSE" : "RAG · SSE"}
         </span>
         <span className="ml-auto font-mono text-[10px] text-ink-300">
           {status
@@ -156,6 +166,8 @@ export default function App() {
             messages={messages}
             streaming={streaming}
             liveLlm={Boolean(status?.live_llm)}
+            mode={mode}
+            onModeChange={setMode}
             onSend={send}
             onStop={stop}
           />

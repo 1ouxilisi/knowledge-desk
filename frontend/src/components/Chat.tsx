@@ -1,22 +1,44 @@
 import { useEffect, useRef, useState } from "react";
-import type { Message } from "../lib/types";
+import type { ChatMode, Message } from "../lib/types";
 import MessageBubble from "./MessageBubble";
 
 type Props = {
   messages: Message[];
   streaming: boolean;
   liveLlm: boolean;
+  mode: ChatMode;
+  onModeChange: (mode: ChatMode) => void;
   onSend: (text: string) => void;
   onStop: () => void;
 };
 
-const EXAMPLES = [
-  "RAG 的文档切分按固定字数还是按语义切？",
-  "向量检索之外为什么还要加关键词检索？",
-  "Agent 怎么防止陷入死循环？",
-];
+const EXAMPLES: Record<ChatMode, string[]> = {
+  fast: [
+    "RAG 的文档切分按固定字数还是按语义切？",
+    "向量检索之外为什么还要加关键词检索？",
+    "Agent 怎么防止陷入死循环？",
+  ],
+  agent: [
+    "知识库里有多少文档和片段？",
+    "12*8+3 等于多少",
+    "Agent 怎么防止陷入死循环？",
+  ],
+};
 
-export default function Chat({ messages, streaming, liveLlm, onSend, onStop }: Props) {
+const MODE_HINT: Record<ChatMode, string> = {
+  fast: "单轮检索：召回 → 重排 → 生成",
+  agent: "先规划，再调工具，最后生成",
+};
+
+export default function Chat({
+  messages,
+  streaming,
+  liveLlm,
+  mode,
+  onModeChange,
+  onSend,
+  onStop,
+}: Props) {
   const [draft, setDraft] = useState("");
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -65,7 +87,7 @@ export default function Chat({ messages, streaming, liveLlm, onSend, onStop }: P
               </div>
 
               <div className="mx-auto mt-6 flex w-full max-w-xl flex-col items-center gap-2">
-                {EXAMPLES.map((example) => (
+                {EXAMPLES[mode].map((example) => (
                   <button
                     key={example}
                     type="button"
@@ -88,6 +110,26 @@ export default function Chat({ messages, streaming, liveLlm, onSend, onStop }: P
 
       <div className="border-t border-slate-200/70 bg-white/80 px-6 py-3 backdrop-blur">
         <div className="mx-auto max-w-4xl">
+          <div className="mb-1.5 flex items-center gap-1.5">
+            {(["fast", "agent"] as ChatMode[]).map((item) => (
+              <button
+                key={item}
+                type="button"
+                onClick={() => onModeChange(item)}
+                disabled={streaming}
+                className={[
+                  "rounded-full px-2.5 py-0.5 text-[10px] font-medium transition-colors disabled:cursor-not-allowed",
+                  mode === item
+                    ? "bg-ink-900 text-white"
+                    : "text-ink-400 hover:text-ink-700",
+                ].join(" ")}
+              >
+                {item === "fast" ? "快速问答" : "Agent 模式"}
+              </button>
+            ))}
+            <span className="ml-1 font-mono text-[10px] text-ink-300">{MODE_HINT[mode]}</span>
+          </div>
+
           <div className="flex items-end gap-2 rounded-2xl border border-slate-200 bg-white px-3 py-2 focus-within:border-accent-500">
             <textarea
               ref={textareaRef}

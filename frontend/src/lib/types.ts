@@ -31,6 +31,23 @@ export type Doc = {
   created_at: number;
 };
 
+export type PlanStep = {
+  tool: string;
+  why: string;
+  args: Record<string, unknown>;
+};
+
+export type ToolTrace = {
+  index: number;
+  tool: string;
+  args: Record<string, unknown>;
+  ok: boolean;
+  summary: string;
+  elapsed_ms: number;
+};
+
+export type ChatMode = "fast" | "agent";
+
 export type Message = {
   id: string;
   role: "user" | "assistant";
@@ -43,4 +60,8 @@ export type Message = {
   mode?: string;
   error?: string;
   streaming?: boolean;
+  steps?: PlanStep[];
+  tools?: ToolTrace[];
+  planner?: string;
+  agent?: boolean;
 };

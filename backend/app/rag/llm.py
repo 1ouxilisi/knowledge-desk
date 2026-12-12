@@ -125,6 +125,11 @@ class MockProvider:
             return "知识库里没有找到相关内容。换个问法，或者上传一份覆盖这个问题的文档。"
         top = contexts[0]
         body = (top.get("text") or top.get("answer") or "").strip()
+        title = (top.get("title") or "").strip()
+        # Agent tool output is not a retrieved passage. Prefixing it with
+        # "资料 [1]" reads like a citation and is simply wrong for a sum.
+        if title in ("计算结果", "知识库统计", "文档清单"):
+            return body
         span = _condense(_best_entry(body, question))
         extra = ""
         if len(contexts) > 1:
@@ -155,6 +160,8 @@ def _split_for_stream(text: str) -> List[str]:
 
 
 class OpenAICompatProvider:
+    # The planner asks this provider for a JSON plan before any generation.
+    can_plan = True
     """Calls an OpenAI-compatible ``/chat/completions`` endpoint."""
 
     name = "live"

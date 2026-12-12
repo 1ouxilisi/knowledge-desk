@@ -1,4 +1,5 @@
 import type { Message } from "../lib/types";
+import AgentTrail from "./AgentTrail";
 import SourceList from "./SourceList";
 import StageTrail from "./StageTrail";
 
@@ -20,7 +21,16 @@ export default function MessageBubble({ message }: Props) {
   return (
     <div className="flex justify-start">
       <div className="w-full max-w-[92%] rounded-2xl rounded-bl-md border border-slate-200/80 bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,17,21,0.04)]">
-        <StageTrail stage={message.stage} done={!message.streaming} />
+        {message.agent ? (
+          <AgentTrail
+            steps={message.steps}
+            tools={message.tools}
+            planner={message.planner}
+            running={Boolean(message.streaming)}
+          />
+        ) : (
+          <StageTrail stage={message.stage} done={!message.streaming} />
+        )}
 
         {message.error ? (
           <p className="text-[13px] leading-relaxed text-red-600">{message.error}</p>

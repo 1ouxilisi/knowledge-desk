@@ -30,6 +30,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from .agent import loop as agent_loop
 from .config import settings
 from .ingest import UnsupportedFile, parse_upload
 from .rag.llm import build_provider
@@ -303,6 +304,123 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
                         settled = _idem_inflight.pop(request_id, None)
                     if settled is not None:
                         settled.set()
+                loop.call_soon_threadsafe(queue.put_nowait, None)
+
+        threading.Thread(target=work, daemon=True).start()
+
+        while True:
+            try:
+                item = await asyncio.wait_for(queue.get(), timeout=120)
+            except asyncio.TimeoutError:
+                yield sse("error", {"message": "request timed out"})
+                break
+            if item is None:
+                break
+            if await request.is_disconnected():
+                break
+            yield sse(item[0], item[1])
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@app.post("/api/agent")
+async def agent_chat(req: ChatRequest, request: Request) -> StreamingResponse:
+    """Plan -> call tools -> answer. Same SSE shape as /api/chat, plus plan/tool.
+
+    Extra events, in order, before the usual sources/token/done:
+        event: plan   {"planner": "llm"|"rule", "steps": [{tool, why, args}], "stopped": str}
+        event: tool   {"index", "tool", "args", "ok", "summary", "elapsed_ms"}
+    """
+    query = req.message.strip()
+    generation_question = _compose_question(req.message, req.history)
+
+    async def event_stream():
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue = asyncio.Queue()
+        started = time.perf_counter()
+
+        def emit(event: str, data: Dict[str, Any]) -> None:
+            loop.call_soon_threadsafe(queue.put_nowait, (event, data))
+
+        def work() -> None:
+            try:
+                emit("stage", {"stage": "plan", "label": "规划任务"})
+                run = agent_loop.run(store, provider, query)
+                emit(
+                    "plan",
+                    {
+                        "planner": run.planner,
+                        "stopped": run.stopped,
+                        "steps": [
+                            {"tool": step.tool, "why": step.why, "args": step.args}
+                            for step in run.steps
+                        ],
+                    },
+                )
+                for trace in run.traces:
+                    emit(
+                        "tool",
+                        {
+                            "index": trace.index,
+                            "tool": trace.tool,
+                            "args": trace.args,
+                            "ok": trace.ok,
+                            "summary": trace.summary,
+                            "elapsed_ms": trace.elapsed_ms,
+                        },
+                    )
+
+                emit(
+                    "retrieved",
+                    {
+                        "count": len(run.contexts),
+                        "elapsed_ms": round((time.perf_counter() - started) * 1000),
+                    },
+                )
+                emit(
+                    "sources",
+                    {
+                        "method": f"agent:{run.planner}",
+                        "items": [
+                            {
+                                "id": f"ctx-{i}",
+                                "title": ctx.get("title") or "资料",
+                                "score": 1.0,
+                                "preview": (ctx.get("text") or "")[:180],
+                            }
+                            for i, ctx in enumerate(run.contexts)
+                        ],
+                    },
+                )
+
+                emit("stage", {"stage": "generate", "label": "生成回答"})
+                for delta in provider.generate_stream(generation_question, run.contexts):
+                    emit("token", {"delta": delta})
+
+                emit(
+                    "done",
+                    {
+                        "elapsed_ms": round((time.perf_counter() - started) * 1000),
+                        "mode": provider.name,
+                        "planner": run.planner,
+                        "stopped": run.stopped,
+                        "citations": [
+                            {"id": f"ctx-{i}", "title": ctx.get("title") or "资料"}
+                            for i, ctx in enumerate(run.contexts)
+                        ],
+                    },
+                )
+            except Exception as exc:
+                emit("error", {"message": f"{type(exc).__name__}: {exc}"})
+            finally:
                 loop.call_soon_threadsafe(queue.put_nowait, None)
 
         threading.Thread(target=work, daemon=True).start()
