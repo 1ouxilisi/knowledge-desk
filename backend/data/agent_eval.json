@@ -1,0 +1,22 @@
+[
+  {"id": "st1", "question": "这个知识库一共有多少篇文档？", "expect": ["doc_stats"], "kind": "stats", "why": "问文档数量"},
+  {"id": "st2", "question": "现在索引里有多少个片段？", "expect": ["doc_stats"], "kind": "stats", "why": "问片段数量"},
+  {"id": "st3", "question": "知识库现在有多大？", "expect": ["doc_stats"], "kind": "stats", "why": "问规模"},
+  {"id": "st4", "question": "你手上有几篇资料？", "expect": ["doc_stats"], "kind": "stats", "why": "同义问法，考词表覆盖"},
+  {"id": "st5", "question": "当前向量用的是哪种模型？", "expect": ["doc_stats"], "kind": "stats", "why": "统计信息里有 embedding 字段，但问题不含数量词"},
+  {"id": "ls1", "question": "列出你有哪些文档", "expect": ["list_sources"], "kind": "sources", "why": "显式要清单"},
+  {"id": "ls2", "question": "知识库里都有什么资料？", "expect": ["list_sources"], "kind": "sources", "why": "口语问法"},
+  {"id": "ls3", "question": "文档目录给我看一下", "expect": ["list_sources"], "kind": "sources", "why": "目录"},
+  {"id": "ls4", "question": "这些内容都是从哪来的？", "expect": ["list_sources"], "kind": "sources", "why": "问来源，需要来源字段"},
+  {"id": "ca1", "question": "12*8+3 等于多少", "expect": ["calc"], "kind": "calc", "why": "纯算式"},
+  {"id": "ca2", "question": "（45+55）÷4 是多少", "expect": ["calc"], "kind": "calc", "why": "全角括号与除号"},
+  {"id": "ca3", "question": "320 的 15% 是多少", "expect": ["calc"], "kind": "calc", "why": "百分比，规则层能路由但表达式不可算"},
+  {"id": "ca4", "question": "1024/8 的结果", "expect": ["calc"], "kind": "calc", "why": "无问句词的算式"},
+  {"id": "rg1", "question": "Agent 怎么防止陷入死循环？", "expect": ["search_knowledge"], "kind": "search", "why": "语义检索"},
+  {"id": "rg2", "question": "文档切分为什么要按结构切？", "expect": ["search_knowledge"], "kind": "search", "why": "语义检索"},
+  {"id": "rg3", "question": "多轮对话里检索要注意什么？", "expect": ["search_knowledge"], "kind": "search", "why": "语义检索"},
+  {"id": "rg4", "question": "混合检索的权重怎么定？", "expect": ["search_knowledge"], "kind": "search", "why": "语义检索"},
+  {"id": "rg5", "question": "怎么做检索评测？", "expect": ["search_knowledge"], "kind": "search", "why": "语义检索"},
+  {"id": "en1", "question": "How many documents are in the knowledge base?", "expect": ["doc_stats"], "kind": "english", "why": "英文统计，考规则规划的语言边界"},
+  {"id": "en2", "question": "What is 12 times 8 plus 3?", "expect": ["calc"], "kind": "english", "why": "英文算术，考规则规划的语言边界"}
+]

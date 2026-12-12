@@ -33,7 +33,13 @@ class Step:
 
 
 _STATS_PATTERN = re.compile(r"(多少|几)\s*(个|篇|条|段|块|文档|片段|资料|内容)|规模|统计|知识库多大|有多大")
-_SOURCE_HINTS = ("哪些文档", "列出", "有哪些资料", "哪些资料", "来源", "目录", "清单")
+# Matching a *shape* ("有什么 X" / "从哪来") generalises better than listing
+# sentences. The eval set in data/agent_eval.json is what caught this: "知识库里
+# 都有什么资料" and "这些内容都是从哪来的" both missed a literal-substring list.
+_SOURCE_PATTERN = re.compile(
+    r"(有哪些|有什么|哪些|什么)\s*(资料|文档|内容|东西)"
+    r"|列出|目录|清单|来源|哪来|从哪"
+)
 _CALC_HINTS = ("算一下", "计算", "百分比", "占比", "乘以", "除以", "加", "减", "多少倍")
 _CALC_PATTERN = re.compile(r"[-+*/%^×÷]|(\d+\s*[%％])")
 
@@ -47,7 +53,7 @@ def _looks_like_math(question: str) -> bool:
 def rule_plan(question: str) -> List[Step]:
     """Keyword routing. One step only — see the module docstring."""
     text = question.strip()
-    if any(hint in text for hint in _SOURCE_HINTS):
+    if _SOURCE_PATTERN.search(text):
         return [Step(tool="list_sources", args={"limit": 10}, why="问题在问有哪些文档")]
     if _STATS_PATTERN.search(text):
         return [Step(tool="doc_stats", args={}, why="问题在问知识库规模")]

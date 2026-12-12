@@ -38,6 +38,18 @@ def test_rule_plan_routes_by_intent() -> None:
     assert rule_plan("Agent 怎么防止陷入死循环")[0].tool == "search_knowledge"
 
 
+def test_source_intent_generalises_beyond_literal_phrases() -> None:
+    """The agent eval set caught two substring misses; the fix is a pattern.
+
+    "都有什么资料" and "从哪来的" are the same intent as "哪些资料" but share no
+    substring with it. Matching shape instead of sentences fixes both without
+    swallowing a retrieval question that merely mentions 文档.
+    """
+    assert rule_plan("知识库里都有什么资料？")[0].tool == "list_sources"
+    assert rule_plan("这些内容都是从哪来的？")[0].tool == "list_sources"
+    assert rule_plan("文档切分为什么要按结构切？")[0].tool == "search_knowledge"
+
+
 def test_rule_plan_does_not_guess_arithmetic() -> None:
     """"20 条里有 6 条" strips to "20 6" — not computable, must not go to calc."""
     assert rule_plan("20 条里有 6 条是检索类，占多少")[0].tool == "search_knowledge"
