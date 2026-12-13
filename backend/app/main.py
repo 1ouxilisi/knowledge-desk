@@ -32,6 +32,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .agent import loop as agent_loop
+from .agent import team as agent_team
 from .config import settings
 from .ingest import UnsupportedFile, parse_upload
 from .limits import LIMITER, client_key, token_from_env
@@ -439,6 +440,37 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@app.post("/api/team")
+def team(req: ChatRequest) -> Dict[str, Any]:
+    """Four fixed roles: retriever, analyst, writer, verifier — JSON, not SSE.
+
+    Verification runs before release, so this endpoint cannot stream: a stream
+    would hand the user an unverified sentence first and a correction later.
+    """
+    started = time.perf_counter()
+    question = _compose_question(req.message, req.history)
+    run = agent_team.run_team(store, provider, question)
+    elapsed = round((time.perf_counter() - started) * 1000)
+    refused = run.answer.startswith("知识库里没有找到")
+    METRICS.stream("team", elapsed, refused)
+    return {
+        "answer": run.answer,
+        "refused": refused,
+        "elapsed_ms": elapsed,
+        "contexts": len(run.contexts),
+        "roles": [
+            {
+                "role": trace.role,
+                "ok": trace.ok,
+                "summary": trace.summary,
+                "elapsed_ms": trace.elapsed_ms,
+            }
+            for trace in run.traces
+        ],
+        "verifier": run.verifier,
+    }
 
 
 @app.post("/api/agent")

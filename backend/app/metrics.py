@@ -64,6 +64,7 @@ class Metrics:
             samples = list(self._latencies)
             chats = [ms for path, ms in samples if path == "/api/chat"]
             agents = [ms for path, ms in samples if path == "/api/agent"]
+            teams = [ms for path, ms in samples if path == "/api/team"]
             all_ms = [ms for _, ms in samples]
             answered = self._answers
             refused = self._refusals
@@ -83,6 +84,8 @@ class Metrics:
                 "chat_p95_ms": round(self._percentile(sorted(chats), 0.95), 1),
                 "agent_p50_ms": round(self._percentile(sorted(agents), 0.50), 1),
                 "agent_p95_ms": round(self._percentile(sorted(agents), 0.95), 1),
+                "team_p50_ms": round(self._percentile(sorted(teams), 0.50), 1),
+                "team_p95_ms": round(self._percentile(sorted(teams), 0.95), 1),
             }
 
 
