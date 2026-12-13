@@ -554,6 +554,26 @@ async def agent_chat(req: ChatRequest, request: Request) -> StreamingResponse:
                     },
                 )
 
+                # Same coverage gate as /api/chat and /api/team. This path used
+                # to answer "混合检索的权重怎么定" on a first-stage score of
+                # 0.464 while both other entry points refused it — three doors,
+                # one corpus, two verdicts. The guard scores the evidence the
+                # writer will actually draw from; a tool result (a sum, a count)
+                # is exempt, because there is no passage to judge.
+                if (
+                    settings.cross_rerank
+                    and run.contexts
+                    and (run.contexts[0].get("title") or "")
+                    not in agent_team.TOOL_TITLES
+                ):
+                    guard = cross_score(
+                        query,
+                        [(ctx, ctx.get("score") or 0.0) for ctx in run.contexts],
+                        top=3,
+                    )
+                    if guard is not None:
+                        run.contexts[0] = {**run.contexts[0], "score": round(guard, 3)}
+
                 emit("stage", {"stage": "generate", "label": "生成回答"})
                 refused = False
                 for delta in provider.generate_stream(generation_question, run.contexts):

@@ -155,9 +155,17 @@ def cross_score(
     head = list(candidates)[: max(1, top)]
     if not head:
         return None
-    pairs = [(query, chunk.text) for chunk, _ in head]
+    # Accept either a Chunk or the plain {"text": ...} context dict the agent
+    # paths carry: the guard scores evidence, and both shapes are evidence.
+    pairs = [(query, _evidence_text(chunk)) for chunk, _ in head]
     scores = model.predict(pairs, batch_size=len(pairs), show_progress_bar=False)
     return float(max(scores))
+
+
+def _evidence_text(item) -> str:
+    if isinstance(item, dict):
+        return item.get("text") or ""
+    return getattr(item, "text", "") or ""
 
 
 def rerank(

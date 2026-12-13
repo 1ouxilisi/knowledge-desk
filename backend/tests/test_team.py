@@ -52,35 +52,46 @@ def test_verifier_fails_closed() -> None:
     assert run.traces[-1].ok is False
 
 
-def test_team_and_chat_share_one_coverage_gate(monkeypatch) -> None:
-    """Same question, same verdict: the team path must not out-answer the guard.
+def test_all_answer_paths_share_one_coverage_gate(monkeypatch) -> None:
+    """One question, one verdict — across all three doors into the corpus.
 
-    Without the gate this endpoint happily answered "混合检索的权重怎么定"
-    while /api/chat refused it — two answers for one question, from one corpus.
+    Both the team path and the agent path answered "混合检索的权重怎么定"
+    while /api/chat refused it: three entry points, one corpus, two verdicts.
     """
     import dataclasses
 
+    from app import main as main_mod
     from app.agent import team as team_mod
     from app.config import settings
     from app.main import store
     from app.rag.llm import MockProvider
 
-    monkeypatch.setattr(
-        team_mod, "settings", dataclasses.replace(settings, cross_rerank=True)
-    )
-    monkeypatch.setattr(
-        team_mod, "cross_score", lambda question, candidates, top=3: 0.128
-    )
+    patched = dataclasses.replace(settings, cross_rerank=True)
+    monkeypatch.setattr(main_mod, "settings", patched)
+    monkeypatch.setattr(team_mod, "settings", patched)
 
-    refused = team_mod.run_team(store, MockProvider(), "混合检索的权重怎么定")
-    assert refused.guard == 0.128
-    assert refused.answer.startswith("知识库里没有找到")
+    def guard_low(question, candidates, top=3):  # noqa: ANN001
+        return 0.128
+
+    def guard_high(question, candidates, top=3):  # noqa: ANN001
+        return 0.961
+
+    question = "混合检索的权重怎么定"
+
+    for module in (main_mod, team_mod):
+        monkeypatch.setattr(module, "cross_score", guard_low)
+    team_refused = team_mod.run_team(store, MockProvider(), question)
+    assert team_refused.guard == 0.128
+    assert team_refused.answer.startswith("知识库里没有找到")
+    assert "知识库里没有找到" in client.post("/api/chat", json={"message": question}).text
+    assert "知识库里没有找到" in client.post("/api/agent", json={"message": question}).text
 
     # The gate overrides the first-stage score, it does not veto everything:
     # the same question passes once the joint score says it is covered.
-    monkeypatch.setattr(
-        team_mod, "cross_score", lambda question, candidates, top=3: 0.961
-    )
-    answered = team_mod.run_team(store, MockProvider(), "混合检索的权重怎么定")
-    assert answered.guard == 0.961
-    assert answered.answer.startswith("根据资料")
+    for module in (main_mod, team_mod):
+        monkeypatch.setattr(module, "cross_score", guard_high)
+    team_answered = team_mod.run_team(store, MockProvider(), question)
+    assert team_answered.guard == 0.961
+    assert team_answered.answer.startswith("根据资料")
+    assert "根据资料" in client.post("/api/chat", json={"message": question}).text
+    assert "根据资料" in client.post("/api/agent", json={"message": question}).text
