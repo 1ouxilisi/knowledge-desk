@@ -128,7 +128,7 @@ python tools/eval_retrieval.py --local        # 含本地 bge-small-zh
 
 前端在「Agent 模式」下把这两个事件渲染成执行计划卡片：哪一步、调了什么、返回什么、几毫秒。`stopped` 会说明是正常完成（`completed`）、重复被拦（`repeat`）还是全部失败后退回检索（`fallback_search`）。
 
-实测（本地语义模式，20 条种子语料）：统计类问题 `0.04s` 一次工具调用完成；语义检索类问题 `0.13s`，最高分 0.64。测试从 12 项增加到 43 项，新增覆盖重复调用中断、全失败兜底、未知工具不崩、事件顺序、来源意图的模式化匹配，覆盖率不足时的拒答、Agent 端点的幂等重放；另外补上了两条此前只有声称没有测试的行为：重排失败退回启发式并上报实际方法名（`llm` / `heuristic` / `heuristic-fallback` / `none` 四条路径各一测），以及 md / txt / csv / json 四种文本格式的正常解析（此前只测了未知类型被拒）；最后补了 MCP 的握手与一次真实工具调用、指标端点的字段与计数。
+实测（本地语义模式，20 条种子语料）：统计类问题 `0.04s` 一次工具调用完成；语义检索类问题 `0.13s`，最高分 0.64。测试从 12 项增加到 45 项，新增覆盖重复调用中断、全失败兜底、未知工具不崩、事件顺序、来源意图的模式化匹配，覆盖率不足时的拒答、Agent 端点的幂等重放；另外补上了两条此前只有声称没有测试的行为：重排失败退回启发式并上报实际方法名（`llm` / `heuristic` / `heuristic-fallback` / `none` 四条路径各一测），以及 md / txt / csv / json 四种文本格式的正常解析（此前只测了未知类型被拒）；最后补了 MCP 的握手与一次真实工具调用、指标端点的字段与计数。
 
 **规划评测**（`backend/tools/eval_agent.py`，20 条「问题 → 期望工具」）
 
@@ -236,6 +236,9 @@ AUC 1.00；0.35 这条线上正例零误拒、负例零漏放，扫出来的最�
 
 上线前这里全是 0，这正是它的用途：等真有流量，数字才是真的。本 README 其余地方的 P50/P95 来自合成压测，两者不能混为一谈。
 
+**两道闸，默认都关。** `RAG_API_TOKEN` 设了就要求 `Authorization: Bearer` 或 `X-API-Token`；`RAG_RATE_LIMIT` 按 IP 做 60 秒滑动窗口，`/api/health` 永不限流（平台的探针被限流等于自杀）。公网实例取 `X-Forwarded-For` 的第一跳做键，否则所有用户会共用一个桶；这个头可以伪造，所以它是爬虫刹车，不是安全边界。
+
+
 ---
 
 ## 本地运行
@@ -295,6 +298,8 @@ docker run -p 8100:8100 -e RAG_API_KEY=sk-xxx knowledge-desk
 | `RAG_MAX_UPLOAD_MB` | 5 | 单文件上限 |
 | `RAG_CROSS_RERANK` | 关 | 开则加载交叉编码器当拒答守卫（不参与排序），首次拉约 1.1 GB 模型，单轮多约 400–500 ms |
 | `RAG_CROSS_MODEL` | `BAAI/bge-reranker-base` | 守卫用的交叉编码器 |
+| `RAG_RATE_LIMIT` | 0（关） | 每 IP 每分钟 `/api/*` 上限；60 秒滑动窗口，`/api/health` 永不限流 |
+| `RAG_API_TOKEN` | 空 | 设了就要求 `Authorization: Bearer <token>` 或 `X-API-Token` |
 
 ## API
 
@@ -305,6 +310,9 @@ docker run -p 8100:8100 -e RAG_API_KEY=sk-xxx knowledge-desk
 - `DELETE /api/documents/{id}` — 删除并重建索引
 - `POST /api/chat` — SSE 流式问答
 - `POST /api/agent` — SSE 流式问答，生成前先规划并调用工具
+- `GET /api/metrics` — 自报数字：请求数、错误数、答题/拒答、拒答率、P50/P95（窗口 500，进程内）
+
+MCP 不是 HTTP 端点：`cd backend && python3 -m app.mcp_server` 起一个 stdio 服务，把四个工具借给任意 MCP 客户端，见上文「对外接口」一节。
 
 `/api/chat` 事件：`stage`（检索/重排/生成）→ `retrieved`（召回数、耗时）→ `sources`（含重排方法）→ `token`（逐块增量）→ `done`（总耗时、模式、引用 id）。
 
@@ -315,10 +323,10 @@ docker run -p 8100:8100 -e RAG_API_KEY=sk-xxx knowledge-desk
 ## 测试
 
 ```bash
-cd backend && python -m pytest tests -q     # 43 passed
+cd backend && python -m pytest tests -q     # 45 passed
 ```
 
-覆盖：切分边界、超长段硬切、短文本整段、索引进出、空文档报错、健康与状态、种子块与条目一一对齐、SSE 事件顺序、同名 `request_id` 的流重放、无 `request_id` 时不缓存、上传删除、非法类型 415；拒答：低覆盖率返回统一拒答、工具结果不带分数不误判、阈值本身锁定；Agent 侧：`calc` 拒绝非算式输入、意图路由不瞎猜算术、重复调用被中断、全部工具失败退回收敛、未知工具不抛异常、来源意图的模式化匹配、`/api/agent` 事件顺序；MCP 侧：`initialize` 协议版本、四个工具的 JSON Schema、`tools/call` 走通一个真实工具、未知方法返回 -32601；指标侧：字段齐全、P95 不小于 P50、一次对话只计一次答题或拒答。
+覆盖：切分边界、超长段硬切、短文本整段、索引进出、空文档报错、健康与状态、种子块与条目一一对齐、SSE 事件顺序、同名 `request_id` 的流重放、无 `request_id` 时不缓存、上传删除、非法类型 415；拒答：低覆盖率返回统一拒答、工具结果不带分数不误判、阈值本身锁定；Agent 侧：`calc` 拒绝非算式输入、意图路由不瞎猜算术、重复调用被中断、全部工具失败退回收敛、未知工具不抛异常、来源意图的模式化匹配、`/api/agent` 事件顺序；MCP 侧：`initialize` 协议版本、四个工具的 JSON Schema、`tools/call` 走通一个真实工具、未知方法返回 -32601；指标侧：字段齐全、P95 不小于 P50、一次对话只计一次答题或拒答；限流侧：窗口内第 3 次 429 且带 Retry-After、`/api/health` 不被限流；鉴权侧：无 token 401、Bearer 与 X-API-Token 均放行。
 
 ## 已知限制
 
@@ -326,7 +334,7 @@ cd backend && python -m pytest tests -q     # 43 passed
 - 部署在免费实例（HF Space 等）上时，文件系统是临时的：重新部署、重启或从休眠唤醒，**你上传的文档会消失**，服务会重新从 `backend/data/kb.json` 的 20 条种子语料建索引。预置内容不受影响
 - 单进程内锁，多实例部署需要外置存储与分布式锁
 - 幂等缓存同样是进程内、128 条、重启即丢；多副本之间不共享，跨实例幂等需要 Redis
-- 没有鉴权和限流，公网部署前必须加
+- 有可选的 Bearer token 与按 IP 的 60 秒窗口限流，默认都关、只挡爬虫不挡机器人网络；没有用户体系、配额与 WAF
 - 中文分词按字符切，没有引入 jieba；在中文语料上词法那一路的精度还可以，但专有名词仍建议加自定义词典
 - 评测集只有 20 条，且由我自己编写——它足以暴露方案之间的相对差异，不足以代表真实流量分布
 - Agent 的工具集是固定的四个，没有开放注册；要加工具得改 `build_registry`，这是有意的收敛

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import threading
 import time
 from collections import OrderedDict
@@ -26,13 +27,14 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .agent import loop as agent_loop
 from .config import settings
 from .ingest import UnsupportedFile, parse_upload
+from .limits import LIMITER, client_key, token_from_env
 from .metrics import METRICS
 from .rag.llm import build_provider
 from .rerank import cross_score, rerank as rerank_candidates
@@ -59,6 +61,33 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def _guard(request, call_next):
+    """Optional bearer token, then a per-IP sliding window on /api/*.
+
+    /api/health stays open: the platform's own probe must never be rate limited.
+    """
+    path = request.url.path
+    if path.startswith("/api/") and path != "/api/health":
+        token = token_from_env()
+        if token:
+            supplied = request.headers.get("authorization", "")
+            if supplied != f"Bearer {token}" and request.headers.get("x-api-token", "") != token:
+                return JSONResponse({"detail": "unauthorized"}, status_code=401)
+        client = client_key(
+            request.client.host if request.client else "-",
+            request.headers.get("x-forwarded-for", ""),
+        )
+        allowed, retry = LIMITER.check(client)
+        if not allowed:
+            return JSONResponse(
+                {"detail": "rate limited", "retry_after_s": retry},
+                status_code=429,
+                headers={"Retry-After": str(retry)},
+            )
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -211,6 +240,7 @@ def status() -> Dict[str, Any]:
         "rerank_k": settings.rerank_k,
         "chunk_size": settings.chunk_size,
         "chunk_overlap": settings.chunk_overlap,
+        "rate_limit_per_min": LIMITER.per_minute,
     }
 
 
