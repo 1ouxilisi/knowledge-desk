@@ -297,6 +297,8 @@ docker run -p 8100:8100 -e RAG_API_KEY=sk-xxx knowledge-desk
 
 仓库内附 `railway.json` 与 `Procfile`，Railway / Render 选 Dockerfile 构建即可；健康检查路径 `/api/health`。
 
+**启动时预热**（`warm_up()`，`main.py`）：进程起来后先跑一次检索，把本地向量模型和交叉编码器都加载好，再对外服务。不预热时每次重启后的第一个问题要等 **7.8 s**（模型从磁盘加载）；预热后同一台机器实测首个问题内部耗时 **0.72 s**，代价是启动时间多约 10 s。预热失败不影响启动——它只是优化，不是闸门。
+
 ## 环境变量
 
 | 变量 | 默认 | 说明 |

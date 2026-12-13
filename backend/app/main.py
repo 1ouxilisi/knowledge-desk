@@ -131,6 +131,25 @@ def seed_from_items() -> None:
 seed_from_items()
 
 
+def warm_up() -> None:
+    """Pay the model load at boot, not on the first visitor's question.
+
+    Without this, the first request after every restart waits ~7.8 s while
+    bge-small-zh and the cross encoder load from disk; with it, that cost lands
+    here, before the port is advertised. Best effort by design: a failed warm-up
+    must never stop the service from starting.
+    """
+    try:
+        hits = store.search("预热", 1)
+        if settings.cross_rerank:
+            cross_score("预热", hits, top=1)
+    except Exception:  # noqa: BLE001 - warm-up is an optimisation, not a gate
+        pass
+
+
+warm_up()
+
+
 # ------------------------------------------------------------------ schemas
 
 class ChatRequest(BaseModel):
