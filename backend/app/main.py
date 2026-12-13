@@ -33,6 +33,7 @@ from pydantic import BaseModel, Field
 from .agent import loop as agent_loop
 from .config import settings
 from .ingest import UnsupportedFile, parse_upload
+from .metrics import METRICS
 from .rag.llm import build_provider
 from .rerank import cross_score, rerank as rerank_candidates
 from .seed import load_seed_pieces
@@ -58,6 +59,21 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def _record_request(request, call_next):
+    """Every request, its status and its wall time. Cheap enough to always on."""
+    started = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception:
+        METRICS.request(request.url.path, 500, (time.perf_counter() - started) * 1000)
+        raise
+    METRICS.request(
+        request.url.path, response.status_code, (time.perf_counter() - started) * 1000
+    )
+    return response
 
 
 # --------------------------------------------------------------------- seed
@@ -170,6 +186,17 @@ def sse(event: str, data: Dict[str, Any]) -> str:
 @app.get("/api/health")
 def health() -> Dict[str, Any]:
     return {"ok": True}
+
+
+@app.get("/api/metrics")
+def metrics() -> Dict[str, Any]:
+    """Self-reported numbers: request count, error count, refusal rate, P50/P95.
+
+    These start from zero on every boot. The load-test figures in the README are
+    synthetic; anything here is real traffic, and before this goes public there
+    is none.
+    """
+    return METRICS.snapshot()
 
 
 @app.get("/api/status")
@@ -331,8 +358,12 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
                     }
                     for c, score in kept
                 ]
+                refused = False
                 for delta in provider.generate_stream(generation_question, contexts):
+                    if not refused and delta.strip().startswith("知识库里没有找到"):
+                        refused = True
                     emit("token", {"delta": delta})
+                METRICS.stream("chat", (time.perf_counter() - started) * 1000, refused)
 
                 emit(
                     "done",
@@ -461,8 +492,12 @@ async def agent_chat(req: ChatRequest, request: Request) -> StreamingResponse:
                 )
 
                 emit("stage", {"stage": "generate", "label": "生成回答"})
+                refused = False
                 for delta in provider.generate_stream(generation_question, run.contexts):
+                    if not refused and delta.strip().startswith("知识库里没有找到"):
+                        refused = True
                     emit("token", {"delta": delta})
+                METRICS.stream("agent", (time.perf_counter() - started) * 1000, refused)
 
                 emit(
                     "done",
