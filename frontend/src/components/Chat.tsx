@@ -23,11 +23,23 @@ const EXAMPLES: Record<ChatMode, string[]> = {
     "12*8+3 等于多少",
     "Agent 怎么防止陷入死循环？",
   ],
+  team: [
+    "混合检索的权重怎么定",
+    "文档切分为什么要按结构切",
+    "Kubernetes 的 Pod 怎么调度",
+  ],
 };
 
 const MODE_HINT: Record<ChatMode, string> = {
   fast: "单轮检索：召回 → 重排 → 生成",
   agent: "先规划，再调工具，最后生成",
+  team: "四角色：检索 → 分析 → 写作 → 校验",
+};
+
+const MODE_LABEL: Record<ChatMode, string> = {
+  fast: "快速问答",
+  agent: "Agent 模式",
+  team: "多角色",
 };
 
 export default function Chat({
@@ -111,7 +123,7 @@ export default function Chat({
       <div className="border-t border-slate-200/70 bg-white/80 px-6 py-3 backdrop-blur">
         <div className="mx-auto max-w-4xl">
           <div className="mb-1.5 flex items-center gap-1.5">
-            {(["fast", "agent"] as ChatMode[]).map((item) => (
+            {(["fast", "agent", "team"] as ChatMode[]).map((item) => (
               <button
                 key={item}
                 type="button"
@@ -124,7 +136,7 @@ export default function Chat({
                     : "text-ink-400 hover:text-ink-700",
                 ].join(" ")}
               >
-                {item === "fast" ? "快速问答" : "Agent 模式"}
+                {MODE_LABEL[item]}
               </button>
             ))}
             <span className="ml-1 font-mono text-[10px] text-ink-300">{MODE_HINT[mode]}</span>

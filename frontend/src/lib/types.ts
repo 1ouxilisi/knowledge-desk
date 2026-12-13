@@ -46,7 +46,14 @@ export type ToolTrace = {
   elapsed_ms: number;
 };
 
-export type ChatMode = "fast" | "agent";
+export type TeamRole = {
+  role: string;
+  ok: boolean;
+  summary: string;
+  elapsed_ms: number;
+};
+
+export type ChatMode = "fast" | "agent" | "team";
 
 export type Message = {
   id: string;
@@ -58,6 +65,11 @@ export type Message = {
   method?: string;
   elapsed?: number;
   mode?: string;
+  team?: boolean;
+  roles?: TeamRole[];
+  guard?: number | null;
+  verifier?: { ok: boolean; reason?: string };
+  refused?: boolean;
   error?: string;
   streaming?: boolean;
   steps?: PlanStep[];

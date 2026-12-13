@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Chat from "./components/Chat";
 import Docs from "./components/Docs";
 import { streamChat } from "./lib/sse";
+import { fetchTeam } from "./lib/team";
 import type { ChatMode, Doc, Message, Status } from "./lib/types";
 
 let sequence = 0;
@@ -53,12 +54,45 @@ export default function App() {
           id: assistantId,
           role: "assistant",
           content: "",
-          stage: mode === "agent" ? null : "retrieve",
+          stage: mode === "agent" || mode === "team" ? null : "retrieve",
           streaming: true,
           agent: mode === "agent",
+          team: mode === "team",
         },
       ]);
       setStreaming(true);
+
+      // /api/team returns JSON, not SSE: the verifier has to finish before any
+      // text is released, so there is nothing to stream and nothing to abort
+      // mid-answer. One request, one finished verdict.
+      if (mode === "team") {
+        const controller = new AbortController();
+        abortRef.current = () => controller.abort();
+        fetchTeam({ message: text, history }, controller.signal)
+          .then((result) => {
+            patch(assistantId, (item) => ({
+              ...item,
+              content: result.answer,
+              streaming: false,
+              elapsed: result.elapsed_ms,
+              retrieved: result.contexts,
+              roles: result.roles,
+              guard: result.guard,
+              verifier: result.verifier,
+              refused: result.refused,
+              mode: "team",
+            }));
+          })
+          .catch((error: unknown) => {
+            patch(assistantId, (item) => ({
+              ...item,
+              streaming: false,
+              error: error instanceof Error ? error.message : "请求失败",
+            }));
+          })
+          .finally(() => setStreaming(false));
+        return;
+      }
 
       abortRef.current = streamChat({ message: text, history }, {
         onStage: (stage) =>
