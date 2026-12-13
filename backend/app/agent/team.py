@@ -24,6 +24,7 @@ from typing import Any, Dict, List
 
 from ..config import settings
 from ..rag.llm import NO_ANSWER
+from ..rerank import cross_score
 from ..store import KnowledgeStore
 from . import loop as agent_loop
 
@@ -45,6 +46,7 @@ class TeamRun:
     contexts: List[Dict[str, Any]] = field(default_factory=list)
     traces: List[RoleTrace] = field(default_factory=list)
     verifier: Dict[str, Any] = field(default_factory=dict)
+    guard: float | None = None
 
 
 def _merge(primary: List[Dict[str, Any]], secondary: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -121,6 +123,20 @@ def run_team(store: KnowledgeStore, provider, question: str) -> TeamRun:
     )
 
     result.contexts = _merge(retriever_ctx, agent_run.contexts)
+
+    # The same coverage gate the single-agent path applies. A cross encoder
+    # judgement on the best candidate replaces the first-stage score, because
+    # the two endpoints must not disagree in front of a user: without this,
+    # /api/team answered "混合检索的权重怎么定" while /api/chat refused the
+    # same question. First-stage scores say "about this topic"; only the
+    # cross score was measured to say "answers this question".
+    if settings.cross_rerank and hits and result.contexts:
+        result.guard = cross_score(question, hits, top=3)
+        if result.guard is not None:
+            result.contexts[0] = {
+                **result.contexts[0],
+                "score": round(result.guard, 3),
+            }
 
     started = time.perf_counter()
     draft = provider.generate(question, result.contexts)

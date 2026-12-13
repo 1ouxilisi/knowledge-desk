@@ -460,6 +460,7 @@ def team(req: ChatRequest) -> Dict[str, Any]:
         "refused": refused,
         "elapsed_ms": elapsed,
         "contexts": len(run.contexts),
+        "guard": None if run.guard is None else round(run.guard, 3),
         "roles": [
             {
                 "role": trace.role,

@@ -50,3 +50,37 @@ def test_verifier_fails_closed() -> None:
     assert run.answer.startswith("知识库里没有找到")
     assert run.traces[-1].role == "verifier"
     assert run.traces[-1].ok is False
+
+
+def test_team_and_chat_share_one_coverage_gate(monkeypatch) -> None:
+    """Same question, same verdict: the team path must not out-answer the guard.
+
+    Without the gate this endpoint happily answered "混合检索的权重怎么定"
+    while /api/chat refused it — two answers for one question, from one corpus.
+    """
+    import dataclasses
+
+    from app.agent import team as team_mod
+    from app.config import settings
+    from app.main import store
+    from app.rag.llm import MockProvider
+
+    monkeypatch.setattr(
+        team_mod, "settings", dataclasses.replace(settings, cross_rerank=True)
+    )
+    monkeypatch.setattr(
+        team_mod, "cross_score", lambda question, candidates, top=3: 0.128
+    )
+
+    refused = team_mod.run_team(store, MockProvider(), "混合检索的权重怎么定")
+    assert refused.guard == 0.128
+    assert refused.answer.startswith("知识库里没有找到")
+
+    # The gate overrides the first-stage score, it does not veto everything:
+    # the same question passes once the joint score says it is covered.
+    monkeypatch.setattr(
+        team_mod, "cross_score", lambda question, candidates, top=3: 0.961
+    )
+    answered = team_mod.run_team(store, MockProvider(), "混合检索的权重怎么定")
+    assert answered.guard == 0.961
+    assert answered.answer.startswith("根据资料")
