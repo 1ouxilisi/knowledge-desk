@@ -176,7 +176,7 @@ export default function App() {
         </button>
         <span className="text-[12px] font-semibold text-ink-900">Knowledge Desk</span>
         <span className="rounded bg-accent-50 px-1.5 py-0.5 font-mono text-[10px] text-accent-600">
-          {mode === "agent" ? "AGENT · SSE" : "RAG · SSE"}
+          {mode === "agent" ? "AGENT · SSE" : mode === "team" ? "TEAM · JSON" : "RAG · SSE"}
         </span>
         <span className="ml-auto font-mono text-[10px] text-ink-300">
           {status

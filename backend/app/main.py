@@ -469,8 +469,12 @@ def team(req: ChatRequest) -> Dict[str, Any]:
     would hand the user an unverified sentence first and a correction later.
     """
     started = time.perf_counter()
-    question = _compose_question(req.message, req.history)
-    run = agent_team.run_team(store, provider, question)
+    run = agent_team.run_team(
+        store,
+        provider,
+        req.message.strip(),
+        generation_question=_compose_question(req.message, req.history),
+    )
     elapsed = round((time.perf_counter() - started) * 1000)
     refused = run.answer.startswith("知识库里没有找到")
     METRICS.stream("team", elapsed, refused)

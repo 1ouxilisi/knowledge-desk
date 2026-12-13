@@ -91,7 +91,19 @@ def _verify(answer: str, contexts: List[Dict[str, Any]]) -> Dict[str, Any]:
     return {"ok": ok, "checks": checks, "reason": "" if ok else "citation out of evidence range"}
 
 
-def run_team(store: KnowledgeStore, provider, question: str) -> TeamRun:
+def run_team(
+    store: KnowledgeStore,
+    provider,
+    question: str,
+    generation_question: str | None = None,
+) -> TeamRun:
+    """Retrieval and the gate see the question; only the writer sees history.
+
+    Folding history into the retrieval query lets a previous answer become the
+    top hit, which flips the coverage gate: with a two-turn history, team
+    answered "混合检索的权重怎么定" at guard 1.0 while chat still refused it at
+    0.128. History belongs in generation, not in evidence selection.
+    """
     result = TeamRun(answer="")
     started = time.perf_counter()
 
@@ -139,7 +151,7 @@ def run_team(store: KnowledgeStore, provider, question: str) -> TeamRun:
             }
 
     started = time.perf_counter()
-    draft = provider.generate(question, result.contexts)
+    draft = provider.generate(generation_question or question, result.contexts)
     result.traces.append(
         RoleTrace("writer", bool(draft.strip()), f"生成 {len(draft)} 字",
                   int((time.perf_counter() - started) * 1000))

@@ -86,6 +86,18 @@ def test_all_answer_paths_share_one_coverage_gate(monkeypatch) -> None:
     assert "知识库里没有找到" in client.post("/api/chat", json={"message": question}).text
     assert "知识库里没有找到" in client.post("/api/agent", json={"message": question}).text
 
+    # History must not become evidence: with a two-turn history the retriever
+    # once pulled the previous answer, scored 1.0 and answered — while chat
+    # refused the same question. Same verdict now, history only feeds the writer.
+    with_history = {
+        "message": question,
+        "history": [
+            {"role": "user", "content": "向量检索之外为什么还要加关键词检索？"},
+            {"role": "assistant", "content": "根据资料[1]：两路各取 top-k，用 RRF 合并。"},
+        ],
+    }
+    assert "知识库里没有找到" in client.post("/api/team", json=with_history).text
+
     # The gate overrides the first-stage score, it does not veto everything:
     # the same question passes once the joint score says it is covered.
     for module in (main_mod, team_mod):

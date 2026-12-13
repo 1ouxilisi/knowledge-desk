@@ -62,9 +62,15 @@ export default function MessageBubble({ message }: Props) {
           </div>
         )}
 
-        {message.sources && message.sources.length > 0 && (
-          <SourceList items={message.sources} method={message.method} />
-        )}
+        {/* A refusal has no citations: listing sources under "没有找到相关内容"
+            reads as a contradiction. Team sets refused from the API; the two
+            streaming paths are recognised by their fixed refusal sentence. */}
+        {message.sources &&
+          message.sources.length > 0 &&
+          !message.refused &&
+          !message.content.startsWith("知识库里没有找到") && (
+            <SourceList items={message.sources} method={message.method} />
+          )}
       </div>
     </div>
   );
