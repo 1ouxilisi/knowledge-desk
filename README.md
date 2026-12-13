@@ -283,6 +283,17 @@ npm run dev
 
 生产模式：`cd frontend && npm run build`，后端会自动托管 `frontend/dist`，单端口 8101 直接访问。
 
+### Windows：双击即用（本地演示）
+
+仓库根目录带两个脚本，不要求全局 Python 环境：
+
+- `start.bat`：首次运行用 `uv`（缺失时回退 `python -m venv`）建 `.venv`、装依赖、下载两个模型到 `.hf`；模型齐了以后自动切 `HF_HUB_OFFLINE=1`，跳过每次启动的联网 HEAD 校验；随后起服务并轮询 `/api/health`，健康后才打开浏览器。
+- `stop.bat`：按 7860 端口的 LISTENING 进程结束服务。
+
+实测（Windows 11，Python 3.12.14，`torch 2.6.0+cpu`）：冷启动约 40 s；`/api/team` 对「混合检索的权重怎么定」判 `0.128` 拒答，对「文档切分为什么要按结构切」判 `0.998` 作答，与云端一致。
+
+> 模型缓存的目录布局要和 `HF_HOME` 对齐：`HF_HOME=.hf` 时读取 `.hf\hub\models--...`。若之前用 `cache_dir=.hf` 下过模型（文件在 `.hf\models--...`），需要把快照补进 `hub` 子目录，否则交叉编码器会静默加载失败、守卫退化成 `guard=null`。
+
 想要真语义向量，二选一（不配就是哈希占位，评测里 0.600 那一档）：
 
 ```bash
