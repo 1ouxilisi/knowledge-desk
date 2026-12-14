@@ -1,6 +1,7 @@
 # Knowledge Desk · RAG 知识台
 
 > 项目主页（公网）：https://1ouxilisi.github.io/knowledge-desk/  
+> 在线轻量版：https://knowledge-desk-production-59375a8a.up.railway.app （哈希向量 / 守卫关闭）  
 > Windows 一键包：https://github.com/1ouxilisi/knowledge-desk/releases/tag/v1.0-demo
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/1ouxilisi/knowledge-desk)
