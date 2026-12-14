@@ -857,7 +857,7 @@
               <a class="btn ghost" href="https://github.com/1ouxilisi/knowledge-desk" target="_blank" rel="noopener">源码 ↗</a>
             </div>
             <p class="hero-note">
-              v1.0-demo · 2026-12-14 · 项目页、源码、发布包与验证日志可查；<strong>在线轻量版</strong>在 Railway（哈希向量，守卫关闭），<strong>完整版</strong>在 Windows 双击 <code>start.bat</code> 启动，Docker 单镜像可部署。
+              v1.0-demo · 2026-12-14 · 项目页、源码、发布包与验证日志可查；<strong>在线轻量版</strong>在 Railway（哈希向量、离线抽取式生成、守卫关闭），<strong>完整版</strong>在 Windows 双击 <code>start.bat</code> 启动，Docker 单镜像可部署。
             </p>
           </div>
 
@@ -881,7 +881,7 @@
           </div>
           <div class="status-item">
             <span class="status-icon">02</span>
-            <span><strong>在线轻量版 · Railway</strong>哈希向量 / 守卫关闭</span>
+            <span><strong>在线轻量版 · Railway</strong>哈希向量 / 离线生成 / 守卫关闭</span>
           </div>
           <div class="status-item">
             <span class="status-icon">03</span>
@@ -893,7 +893,7 @@
           </div>
         </div>
         <p class="arch-note" style="margin-top:16px;">
-          在线轻量版是 Railway 上的哈希向量 + 启发式重排，守卫关闭；完整版是 bge-small-zh + bge-reranker-base，三端同判。两套数字不要混着说。
+          在线轻量版是 Railway 上的哈希向量 + 启发式重排 + 离线抽取式生成，守卫关闭；完整版是 bge-small-zh + bge-reranker-base，三端同判。两套数字不要混着说。
         </p>
       </section>
 
@@ -1030,7 +1030,7 @@
             <h2>发布证据，不是一句“做完了”。</h2>
           </div>
           <p class="section-intro">
-            公网可查的五处：项目主页、在线轻量版、源码、v1.0-demo 发布包、验证日志。在线版是轻量模式（哈希向量、守卫关闭）；完整版本地一键启动 / Docker，数字以完整版为准。
+            公网可查的五处：项目主页、在线轻量版、源码、v1.0-demo 发布包、验证日志。在线版是轻量模式（哈希向量、离线抽取式生成、守卫关闭）；完整版本地一键启动 / Docker，数字以完整版为准。
           </p>
         </div>
 
@@ -1039,7 +1039,7 @@
             <table class="evidence-table">
               <tbody>
                 <tr><th>项目主页</th><td>本页 · GitHub Pages · 2026-12-14 发布</td></tr>
-                <tr><th>在线轻量版</th><td><a href="https://knowledge-desk-production-59375a8a.up.railway.app" target="_blank" rel="noopener">knowledge-desk-production-59375a8a.up.railway.app</a> · Railway · 哈希向量 / 守卫关闭</td></tr>
+                <tr><th>在线轻量版</th><td><a href="https://knowledge-desk-production-59375a8a.up.railway.app" target="_blank" rel="noopener">knowledge-desk-production-59375a8a.up.railway.app</a> · Railway · 哈希向量 / 离线生成 / 守卫关闭</td></tr>
                 <tr><th>源码</th><td><a href="https://github.com/1ouxilisi/knowledge-desk" target="_blank" rel="noopener">github.com/1ouxilisi/knowledge-desk</a> · main 公开</td></tr>
                 <tr><th>发布包</th><td><a href="https://github.com/1ouxilisi/knowledge-desk/releases/tag/v1.0-demo" target="_blank" rel="noopener">Release v1.0-demo</a> · Windows 一键包</td></tr>
                 <tr><th>44 秒实录</th><td><a href="assets/demo.mp4">demo.mp4</a> · 346 KB · 字幕烧入</td></tr>
@@ -1128,7 +1128,7 @@ python -m venv .venv
         </div>
 
         <div class="limits">
-          <div class="limit-item"><span class="limit-num">01</span><span>在线轻量版在 Railway：哈希向量 + 启发式重排，守卫关闭；完整版（bge + 交叉编码器）仍是本地一键启动 / Docker。不要把轻量版说成完整版。</span></div>
+          <div class="limit-item"><span class="limit-num">01</span><span>在线轻量版在 Railway：哈希向量 + 启发式重排 + 离线抽取式生成，守卫关闭；完整版（bge + 交叉编码器）仍是本地一键启动 / Docker。不要把轻量版说成完整版。</span></div>
           <div class="limit-item"><span class="limit-num">02</span><span>索引在进程内存，重启需重新上传文档；没有做持久化与多租户隔离，不适合直接当团队生产服务。</span></div>
           <div class="limit-item"><span class="limit-num">03</span><span>首次要下载约 1.2 GB 模型；缓存后冷启动约 40 秒。公网免费托管要登录 / 绑卡，所以没有把会轮换的隧道地址写进材料。</span></div>
           <div class="limit-item"><span class="limit-num">04</span><span>20 条检索评测与 20 条规划评测都是自建集，能反映方案之间的相对差异，不足以代表真实流量分布；不是盲测。</span></div>
