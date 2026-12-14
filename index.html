@@ -852,11 +852,12 @@
             </div>
             <div class="hero-actions">
               <a class="btn primary" href="#demo">看 44 秒演示 <span aria-hidden="true">↓</span></a>
+              <a class="btn" href="https://knowledge-desk-production-59375a8a.up.railway.app" target="_blank" rel="noopener">在线轻量版 ↗</a>
               <a class="btn" href="https://github.com/1ouxilisi/knowledge-desk/releases/download/v1.0-demo/knowledge-desk-windows-demo.zip">下载 Windows 一键包</a>
               <a class="btn ghost" href="https://github.com/1ouxilisi/knowledge-desk" target="_blank" rel="noopener">源码 ↗</a>
             </div>
             <p class="hero-note">
-              v1.0-demo · 2026-12-14 · 公网项目页、源码、发布包与验证日志可查；应用本身在 Windows 上双击 <code>start.bat</code> 启动，Docker 单镜像可部署。
+              v1.0-demo · 2026-12-14 · 项目页、源码、发布包与验证日志可查；<strong>在线轻量版</strong>在 Railway（哈希向量，守卫关闭），<strong>完整版</strong>在 Windows 双击 <code>start.bat</code> 启动，Docker 单镜像可部署。
             </p>
           </div>
 
@@ -868,7 +869,7 @@
             <img class="shot" src="assets/home.png" alt="Knowledge Desk 首页：三张模式卡片、三个示例问题、底部三个模式开关" width="1800" height="931">
             <div class="floating-card">
               <span class="live-dot"></span>
-              <span>v1.0-demo · 本地一键启动</span>
+              <span>在线轻量版 · Railway</span>
             </div>
           </div>
         </div>
@@ -880,17 +881,20 @@
           </div>
           <div class="status-item">
             <span class="status-icon">02</span>
-            <span><strong>源码 · 公开</strong>main 分支，含 start.bat / stop.bat</span>
+            <span><strong>在线轻量版 · Railway</strong>哈希向量 / 守卫关闭</span>
           </div>
           <div class="status-item">
             <span class="status-icon">03</span>
-            <span><strong>发布包 · v1.0-demo</strong>Windows 一键包，可下载</span>
+            <span><strong>源码 · 公开</strong>main 分支，含 start.bat / stop.bat</span>
           </div>
           <div class="status-item">
             <span class="status-icon">04</span>
-            <span><strong>验证 · 49 项测试</strong>20/20 作答，14/14 拒答</span>
+            <span><strong>发布包 / 验证 · v1.0-demo</strong>Windows 一键包 · 49 项测试</span>
           </div>
         </div>
+        <p class="arch-note" style="margin-top:16px;">
+          在线轻量版是 Railway 上的哈希向量 + 启发式重排，守卫关闭；完整版是 bge-small-zh + bge-reranker-base，三端同判。两套数字不要混着说。
+        </p>
       </section>
 
       <section id="fit" style="border-top:0; padding-top:36px;">
@@ -957,10 +961,13 @@
             你的浏览器不支持视频播放，可直接下载 <a href="assets/demo.mp4">demo.mp4</a>。
           </video>
           <div class="video-meta">
-            <span>43.96 s · 1280 × 960 · 346 KB · 无旁白 / 字幕烧入</span>
+            <span>43.96 s · 1280 × 960 · 346 KB · 本地完整版 / 字幕烧入</span>
             <a href="https://github.com/1ouxilisi/knowledge-desk/blob/main/docs/%E6%BC%94%E7%A4%BA%E8%A7%86%E9%A2%91_Knowledge_Desk.mp4" target="_blank" rel="noopener">在 GitHub 查看原始视频 ↗</a>
           </div>
         </div>
+        <p class="arch-note">
+          这段录像是本地完整版：bge-small-zh + bge-reranker-base，三端同判。在线轻量版没有交叉编码器，守卫分显示为 null；不要拿它替代完整版证据。
+        </p>
 
         <div class="gallery" aria-label="界面截图">
           <figure>
@@ -1023,7 +1030,7 @@
             <h2>发布证据，不是一句“做完了”。</h2>
           </div>
           <p class="section-intro">
-            公网可查的四处：项目主页、源码、v1.0-demo 发布包、验证日志。应用本身不冒充 24/7 在线服务——本地一键启动，Docker 单镜像可部署，公网实例按需提供。
+            公网可查的五处：项目主页、在线轻量版、源码、v1.0-demo 发布包、验证日志。在线版是轻量模式（哈希向量、守卫关闭）；完整版本地一键启动 / Docker，数字以完整版为准。
           </p>
         </div>
 
@@ -1032,6 +1039,7 @@
             <table class="evidence-table">
               <tbody>
                 <tr><th>项目主页</th><td>本页 · GitHub Pages · 2026-12-14 发布</td></tr>
+                <tr><th>在线轻量版</th><td><a href="https://knowledge-desk-production-59375a8a.up.railway.app" target="_blank" rel="noopener">knowledge-desk-production-59375a8a.up.railway.app</a> · Railway · 哈希向量 / 守卫关闭</td></tr>
                 <tr><th>源码</th><td><a href="https://github.com/1ouxilisi/knowledge-desk" target="_blank" rel="noopener">github.com/1ouxilisi/knowledge-desk</a> · main 公开</td></tr>
                 <tr><th>发布包</th><td><a href="https://github.com/1ouxilisi/knowledge-desk/releases/tag/v1.0-demo" target="_blank" rel="noopener">Release v1.0-demo</a> · Windows 一键包</td></tr>
                 <tr><th>44 秒实录</th><td><a href="assets/demo.mp4">demo.mp4</a> · 346 KB · 字幕烧入</td></tr>
@@ -1051,8 +1059,8 @@ $ python tools/eval_team.py
 离题 14 条：拒答 <span class="ok">14</span> / 漏放 <span class="ok">0</span>
 中位 <span class="ok">539 ms</span>  <span class="dim">（本机 Windows 另一次为 258 ms）</span>
 
-$ curl /api/health
-<span class="ok">{"ok":true}</span>
+$ curl https://knowledge-desk-production-59375a8a.up.railway.app/api/health
+<span class="ok">{"ok":true}</span>  <span class="dim">（Railway 在线轻量版）</span>
 
 <span class="dim"># 三端点同题同判（本机）</span>
 混合检索的权重怎么定
@@ -1120,7 +1128,7 @@ python -m venv .venv
         </div>
 
         <div class="limits">
-          <div class="limit-item"><span class="limit-num">01</span><span>本地优先。公网项目页是静态页，不是常驻在线实例；要看运行中的应用，双击 <code>start.bat</code> 或起 Docker。</span></div>
+          <div class="limit-item"><span class="limit-num">01</span><span>在线轻量版在 Railway：哈希向量 + 启发式重排，守卫关闭；完整版（bge + 交叉编码器）仍是本地一键启动 / Docker。不要把轻量版说成完整版。</span></div>
           <div class="limit-item"><span class="limit-num">02</span><span>索引在进程内存，重启需重新上传文档；没有做持久化与多租户隔离，不适合直接当团队生产服务。</span></div>
           <div class="limit-item"><span class="limit-num">03</span><span>首次要下载约 1.2 GB 模型；缓存后冷启动约 40 秒。公网免费托管要登录 / 绑卡，所以没有把会轮换的隧道地址写进材料。</span></div>
           <div class="limit-item"><span class="limit-num">04</span><span>20 条检索评测与 20 条规划评测都是自建集，能反映方案之间的相对差异，不足以代表真实流量分布；不是盲测。</span></div>
