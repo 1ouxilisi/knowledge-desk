@@ -45,7 +45,7 @@ export default function Docs({ docs, status, onUpload, onDelete }: Props) {
         </div>
         {status && (
           <p className="mt-1 font-mono text-[10px] text-ink-300">
-            embed {status.embedding} · llm {status.llm} · top{status.top_k}→rerank
+            embed {status.embedding} · llm {status.live_llm ? status.llm : "offline"} · top{status.top_k}→rerank
             {status.rerank_k}
           </p>
         )}
