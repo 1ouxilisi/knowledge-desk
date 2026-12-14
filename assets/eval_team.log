@@ -1,0 +1,8 @@
+Could not reach the Hub (Cannot reach https://huggingface.co/api/models/BAAI/bge-small-zh-v1.5: offline mode is enabled. To disable it, please unset the `HF_HUB_OFFLINE` environment variable.). Using cached commit hash for 'BAAI/bge-small-zh-v1.5'.
+Loading weights:   0%|          | 0/71 [00:00<?, ?it/s]Loading weights: 100%|██████████| 71/71 [00:00<00:00, 3867.37it/s]
+cross_rerank=True  embedding=local
+
+Could not reach the Hub (Cannot reach https://huggingface.co/api/models/BAAI/bge-reranker-base: offline mode is enabled. To disable it, please unset the `HF_HUB_OFFLINE` environment variable.). Using cached commit hash for 'BAAI/bge-reranker-base'.
+Loading weights:   0%|          | 0/201 [00:00<?, ?it/s]Loading weights: 100%|██████████| 201/201 [00:00<00:00, 4359.94it/s]
+有答案 20 条：作答 20 / 引用在范围内 20 / 中位 539 ms
+离题 14 条：拒答 14 / 漏放 0

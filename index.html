@@ -1,0 +1,1174 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Knowledge Desk · RAG 知识台</title>
+  <meta name="description" content="Knowledge Desk：FastAPI + React 的 RAG 知识问答服务。结构切分、混合检索、重排、引用、Agent 工具调用、四角色校验；49 项测试，20/20 作答、14/14 拒答，附 Windows 一键包与 44 秒实录。">
+  <meta property="og:title" content="Knowledge Desk · RAG 知识台">
+  <meta property="og:description" content="一个能跑、能验、能讲的 RAG + Agent 作品。49 项测试，20/20 作答、14/14 拒答，Windows 一键启动。">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="assets/home.png">
+  <style>
+    :root {
+      --paper: #f5f1e8;
+      --paper-2: #eee8db;
+      --ink: #151513;
+      --muted: #69665e;
+      --line: #d9d2c3;
+      --card: #fffdf8;
+      --teal: #0f6b62;
+      --teal-dark: #0b514a;
+      --orange: #b45309;
+      --orange-soft: #f6e4d1;
+      --shadow: 0 24px 70px rgba(36, 31, 24, .12);
+      --radius: 18px;
+      --max: 1120px;
+    }
+
+    * { box-sizing: border-box; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      margin: 0;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 8% 4%, rgba(15, 107, 98, .10), transparent 28%),
+        radial-gradient(circle at 96% 18%, rgba(180, 83, 9, .08), transparent 24%),
+        var(--paper);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      font-size: 16px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: inherit; }
+
+    img, video { max-width: 100%; display: block; }
+
+    .wrap {
+      width: min(var(--max), calc(100% - 48px));
+      margin: 0 auto;
+    }
+
+    .site-header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      border-bottom: 1px solid rgba(217, 210, 195, .75);
+      background: rgba(245, 241, 232, .82);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+
+    .header-inner {
+      min-height: 66px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      font-weight: 700;
+      letter-spacing: -.02em;
+      white-space: nowrap;
+    }
+
+    .brand-mark {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      background: var(--teal);
+      font-size: 12px;
+      letter-spacing: .06em;
+      box-shadow: 0 6px 14px rgba(15, 107, 98, .24);
+    }
+
+    .nav {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .nav a {
+      text-decoration: none;
+      border-bottom: 1px solid transparent;
+      padding: 6px 0;
+    }
+
+    .nav a:hover { color: var(--ink); border-bottom-color: var(--line); }
+
+    .header-cta {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 14px;
+      border: 1px solid var(--ink);
+      border-radius: 999px;
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+      background: var(--card);
+      transition: transform .18s ease, background .18s ease;
+    }
+
+    .header-cta:hover { transform: translateY(-1px); background: #fff; }
+
+    main { overflow: hidden; }
+
+    .hero {
+      padding: 76px 0 34px;
+    }
+
+    .hero-grid {
+      display: grid;
+      grid-template-columns: 1.02fr .98fr;
+      gap: 56px;
+      align-items: center;
+    }
+
+    .eyebrow {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 0 0 18px;
+      color: var(--teal);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: .14em;
+      text-transform: uppercase;
+    }
+
+    .eyebrow::before {
+      content: "";
+      width: 26px;
+      height: 2px;
+      background: var(--teal);
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(48px, 7.2vw, 86px);
+      line-height: .98;
+      letter-spacing: -.055em;
+      font-weight: 750;
+    }
+
+    h1 .accent { color: var(--teal); }
+
+    .lede {
+      max-width: 620px;
+      margin: 24px 0 0;
+      color: #3f3d37;
+      font-size: 18px;
+      line-height: 1.75;
+    }
+
+    .lede strong { color: var(--ink); }
+
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 24px 0 0;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 6px 10px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: rgba(255, 253, 248, .72);
+      color: #4a4740;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: .01em;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin: 30px 0 0;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      min-height: 46px;
+      padding: 0 17px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 650;
+      background: var(--card);
+      transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
+    }
+
+    .btn:hover { transform: translateY(-2px); border-color: #b9b0a0; box-shadow: 0 10px 24px rgba(36, 31, 24, .08); }
+
+    .btn.primary {
+      color: #fff;
+      background: var(--teal);
+      border-color: var(--teal);
+      box-shadow: 0 12px 26px rgba(15, 107, 98, .22);
+    }
+
+    .btn.primary:hover { background: var(--teal-dark); border-color: var(--teal-dark); }
+
+    .btn.ghost { background: transparent; }
+
+    code {
+      padding: 1px 4px;
+      border-radius: 4px;
+      background: rgba(15, 107, 98, .08);
+      color: #244b46;
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      font-size: .92em;
+    }
+
+    .hero-note {
+      margin: 18px 0 0;
+      color: var(--muted);
+      font-size: 12.5px;
+      line-height: 1.6;
+    }
+
+    .hero-visual {
+      position: relative;
+      padding: 14px;
+      border: 1px solid var(--line);
+      border-radius: 24px;
+      background: linear-gradient(145deg, #fffdf8, #ece5d8);
+      box-shadow: var(--shadow);
+      transform: rotate(1.2deg);
+    }
+
+    .browser-bar {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 2px 4px 12px;
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .browser-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #cfc6b7;
+      display: inline-block;
+    }
+
+    .browser-dot:nth-child(1) { background: #d98b74; }
+    .browser-dot:nth-child(2) { background: #d9b36a; }
+    .browser-dot:nth-child(3) { background: #7aa88a; }
+
+    .browser-title {
+      margin-left: 8px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .shot {
+      width: 100%;
+      border-radius: 14px;
+      border: 1px solid #d7cfc0;
+      background: #fff;
+    }
+
+    .floating-card {
+      position: absolute;
+      left: -22px;
+      bottom: 46px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background: rgba(255, 253, 248, .94);
+      box-shadow: 0 12px 30px rgba(36, 31, 24, .12);
+      font-size: 12px;
+      font-weight: 650;
+      transform: rotate(-1.8deg);
+    }
+
+    .live-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--teal);
+      box-shadow: 0 0 0 4px rgba(15, 107, 98, .12);
+      display: inline-block;
+    }
+
+    .status-strip {
+      margin: 38px 0 0;
+      padding: 16px 0;
+      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 18px;
+    }
+
+    .status-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      color: var(--muted);
+      font-size: 12.5px;
+      line-height: 1.5;
+    }
+
+    .status-item strong {
+      display: block;
+      color: var(--ink);
+      font-size: 13px;
+      font-weight: 700;
+      margin-bottom: 1px;
+    }
+
+    .status-icon {
+      width: 22px;
+      height: 22px;
+      flex: 0 0 22px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--orange-soft);
+      color: var(--orange);
+      font-size: 11px;
+      font-weight: 800;
+    }
+
+    section {
+      padding: 88px 0;
+      border-top: 1px solid var(--line);
+      scroll-margin-top: 82px;
+    }
+
+    .section-head {
+      display: grid;
+      grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr);
+      gap: 40px;
+      align-items: end;
+      margin-bottom: 34px;
+    }
+
+    .kicker {
+      margin: 0 0 9px;
+      color: var(--orange);
+      font-size: 11.5px;
+      font-weight: 750;
+      letter-spacing: .14em;
+      text-transform: uppercase;
+    }
+
+    h2 {
+      margin: 0;
+      max-width: 780px;
+      font-size: clamp(32px, 4.4vw, 52px);
+      line-height: 1.08;
+      letter-spacing: -.04em;
+      font-weight: 720;
+    }
+
+    .section-intro {
+      max-width: 560px;
+      margin: 0;
+      color: var(--muted);
+      font-size: 15px;
+      line-height: 1.75;
+    }
+
+    .fit-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .fit-card {
+      padding: 24px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--card);
+      box-shadow: 0 12px 32px rgba(36, 31, 24, .045);
+    }
+
+    .fit-card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .fit-no {
+      color: var(--teal);
+      font-size: 12px;
+      font-weight: 750;
+      letter-spacing: .08em;
+    }
+
+    .fit-tag {
+      padding: 4px 8px;
+      border-radius: 999px;
+      background: var(--paper-2);
+      color: var(--muted);
+      font-size: 10.5px;
+      font-weight: 650;
+    }
+
+    h3 {
+      margin: 0 0 9px;
+      font-size: 20px;
+      line-height: 1.3;
+      letter-spacing: -.02em;
+    }
+
+    .fit-card p {
+      margin: 0;
+      color: #4c4942;
+      font-size: 14px;
+      line-height: 1.75;
+    }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 22px;
+    }
+
+    .metric {
+      padding: 17px 14px 15px;
+      border-top: 2px solid var(--teal);
+      background: rgba(255, 253, 248, .55);
+      min-height: 98px;
+    }
+
+    .metric-num {
+      display: block;
+      color: var(--ink);
+      font-size: 28px;
+      line-height: 1.1;
+      font-weight: 750;
+      letter-spacing: -.04em;
+    }
+
+    .metric-label {
+      display: block;
+      margin-top: 7px;
+      color: var(--muted);
+      font-size: 11.5px;
+      line-height: 1.45;
+    }
+
+    .metric small {
+      display: block;
+      margin-top: 4px;
+      color: #8a857b;
+      font-size: 10px;
+    }
+
+    .video-card {
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      background: #0f0f0e;
+      box-shadow: var(--shadow);
+    }
+
+    .video-card video {
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      object-fit: cover;
+      background: #0f0f0e;
+    }
+
+    .video-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 13px 17px;
+      color: #e8e1d5;
+      font-size: 12px;
+      background: #161614;
+    }
+
+    .video-meta a { color: #b8ddd6; text-decoration: none; }
+    .video-meta a:hover { text-decoration: underline; }
+
+    .gallery {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      margin-top: 20px;
+    }
+
+    figure {
+      margin: 0;
+      border: 1px solid var(--line);
+      border-radius: 15px;
+      overflow: hidden;
+      background: var(--card);
+    }
+
+    figure img {
+      width: 100%;
+      border-bottom: 1px solid var(--line);
+    }
+
+    figcaption {
+      padding: 13px 15px;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.55;
+    }
+
+    figcaption strong {
+      color: var(--ink);
+      font-weight: 700;
+    }
+
+    .arch-code {
+      margin: 0;
+      padding: 26px 24px;
+      overflow-x: auto;
+      border: 1px solid #30302c;
+      border-radius: 16px;
+      background: #171715;
+      color: #e9e2d5;
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      font-size: 12.5px;
+      line-height: 1.72;
+      white-space: pre;
+    }
+
+    .arch-code .c-teal { color: #83d0c5; }
+    .arch-code .c-orange { color: #f3b47a; }
+    .arch-code .c-muted { color: #989184; }
+
+    .arch-note {
+      margin: 14px 0 0;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.7;
+    }
+
+    .evidence-grid {
+      display: grid;
+      grid-template-columns: 1.02fr .98fr;
+      gap: 22px;
+      align-items: start;
+    }
+
+    .evidence-table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      overflow: hidden;
+      font-size: 12.5px;
+    }
+
+    .evidence-table th,
+    .evidence-table td {
+      padding: 13px 12px;
+      border-bottom: 1px solid #e9e3d7;
+      text-align: left;
+      vertical-align: top;
+    }
+
+    .evidence-table th {
+      width: 29%;
+      color: var(--muted);
+      font-weight: 650;
+      background: #f8f4ec;
+    }
+
+    .evidence-table tr:last-child td,
+    .evidence-table tr:last-child th { border-bottom: 0; }
+
+    .evidence-table a { color: var(--teal); text-decoration: none; font-weight: 650; }
+    .evidence-table a:hover { text-decoration: underline; }
+
+    .terminal {
+      margin: 0;
+      padding: 20px 18px;
+      overflow-x: auto;
+      border: 1px solid #30302c;
+      border-radius: 14px;
+      background: #171715;
+      color: #e9e2d5;
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      font-size: 12px;
+      line-height: 1.75;
+      white-space: pre-wrap;
+    }
+
+    .terminal .ok { color: #8ed4c9; }
+    .terminal .warn { color: #f0b37d; }
+    .terminal .dim { color: #9c9588; }
+
+    .log-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      margin-top: 12px;
+      font-size: 12px;
+    }
+
+    .log-links a { color: var(--teal); text-decoration: none; }
+    .log-links a:hover { text-decoration: underline; }
+
+    .repro-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .repro-card {
+      padding: 22px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--card);
+    }
+
+    .repro-card h3 { font-size: 17px; }
+
+    .repro-card p {
+      margin: 0 0 12px;
+      color: var(--muted);
+      font-size: 12.5px;
+      line-height: 1.65;
+    }
+
+    .mini-code {
+      margin: 0;
+      padding: 12px 12px;
+      overflow-x: auto;
+      border: 1px solid #e2dbcf;
+      border-radius: 10px;
+      background: #f8f4ec;
+      color: #3d3a34;
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      font-size: 11.5px;
+      line-height: 1.7;
+      white-space: pre;
+    }
+
+    .limits {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0 34px;
+    }
+
+    .limit-item {
+      display: flex;
+      gap: 12px;
+      padding: 16px 0;
+      border-top: 1px solid var(--line);
+      color: #4b4841;
+      font-size: 13.5px;
+      line-height: 1.7;
+    }
+
+    .limit-num {
+      color: var(--orange);
+      font-size: 11px;
+      font-weight: 750;
+      letter-spacing: .08em;
+      flex: 0 0 20px;
+      padding-top: 2px;
+    }
+
+    .link-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .link-card {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-height: 168px;
+      padding: 22px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--card);
+      text-decoration: none;
+      transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
+    }
+
+    .link-card:hover {
+      transform: translateY(-3px);
+      border-color: #b9b0a0;
+      box-shadow: 0 16px 34px rgba(36, 31, 24, .08);
+    }
+
+    .link-card .small {
+      color: var(--orange);
+      font-size: 10.5px;
+      font-weight: 750;
+      letter-spacing: .1em;
+      text-transform: uppercase;
+    }
+
+    .link-card strong {
+      display: block;
+      margin: 10px 0 6px;
+      font-size: 17px;
+      line-height: 1.35;
+      letter-spacing: -.02em;
+    }
+
+    .link-card span {
+      color: var(--muted);
+      font-size: 12.5px;
+      line-height: 1.6;
+    }
+
+    .link-card .arrow {
+      margin-top: 16px;
+      color: var(--teal);
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    footer {
+      padding: 30px 0 42px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: center;
+    }
+
+    .footer-inner a { color: var(--teal); text-decoration: none; }
+    .footer-inner a:hover { text-decoration: underline; }
+
+    @media (max-width: 980px) {
+      .hero-grid, .section-head, .evidence-grid { grid-template-columns: 1fr; gap: 28px; }
+      .hero { padding-top: 54px; }
+      .hero-visual { max-width: 720px; transform: none; }
+      .floating-card { left: 14px; bottom: 14px; }
+      .status-strip { grid-template-columns: repeat(2, 1fr); }
+      .metrics { grid-template-columns: repeat(3, 1fr); }
+      .repro-grid, .link-grid { grid-template-columns: 1fr; }
+      .limits { grid-template-columns: 1fr; }
+      .section-head { align-items: start; }
+    }
+
+    @media (max-width: 680px) {
+      .wrap { width: min(var(--max), calc(100% - 30px)); }
+      .nav { display: none; }
+      .header-inner { min-height: 60px; }
+      .hero { padding-top: 42px; }
+      .lede { font-size: 16px; }
+      .hero-actions .btn { width: 100%; }
+      .status-strip { gap: 12px; }
+      .fit-grid, .gallery { grid-template-columns: 1fr; }
+      .metrics { grid-template-columns: repeat(2, 1fr); }
+      .metric { min-height: 88px; }
+      section { padding: 64px 0; }
+      h2 { font-size: 32px; }
+      .video-meta { font-size: 11px; }
+      .evidence-table { font-size: 11.5px; }
+      .evidence-table th { width: 34%; }
+      .arch-code { font-size: 11px; padding: 18px 14px; }
+      .terminal { font-size: 10.8px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="#top" aria-label="Knowledge Desk 首页">
+        <span class="brand-mark">KD</span>
+        <span>Knowledge Desk</span>
+      </a>
+      <nav class="nav" aria-label="页面导航">
+        <a href="#demo">演示</a>
+        <a href="#evidence">证据</a>
+        <a href="#architecture">架构</a>
+        <a href="#reproduce">复现</a>
+        <a href="#download">下载</a>
+      </nav>
+      <a class="header-cta" href="https://github.com/1ouxilisi/knowledge-desk" target="_blank" rel="noopener">
+        <span>GitHub</span>
+        <span aria-hidden="true">↗</span>
+      </a>
+    </div>
+  </header>
+
+  <main id="top">
+    <div class="wrap">
+      <section class="hero" style="border-top:0; padding-bottom:34px;">
+        <div class="hero-grid">
+          <div>
+            <p class="eyebrow">RAG / AGENT / FASTAPI / REACT</p>
+            <h1>Knowledge<br>Desk<span class="accent">.</span></h1>
+            <p class="lede">
+              上传文档即可提问，回答带可回查的引用。三条出字路径——普通问答、Agent 规划、多角色校验——共用同一道覆盖下限：<strong>证据不够，整条拒答。</strong>
+            </p>
+            <div class="badges" aria-label="技术栈">
+              <span class="badge">FastAPI + SSE</span>
+              <span class="badge">React 18 + TypeScript</span>
+              <span class="badge">RAG + Agent</span>
+              <span class="badge">49 tests</span>
+            </div>
+            <div class="hero-actions">
+              <a class="btn primary" href="#demo">看 44 秒演示 <span aria-hidden="true">↓</span></a>
+              <a class="btn" href="https://github.com/1ouxilisi/knowledge-desk/releases/download/v1.0-demo/knowledge-desk-windows-demo.zip">下载 Windows 一键包</a>
+              <a class="btn ghost" href="https://github.com/1ouxilisi/knowledge-desk" target="_blank" rel="noopener">源码 ↗</a>
+            </div>
+            <p class="hero-note">
+              v1.0-demo · 2026-12-14 · 公网项目页、源码、发布包与验证日志可查；应用本身在 Windows 上双击 <code>start.bat</code> 启动，Docker 单镜像可部署。
+            </p>
+          </div>
+
+          <div class="hero-visual" aria-label="Knowledge Desk 首页截图">
+            <div class="browser-bar">
+              <span class="browser-dot"></span><span class="browser-dot"></span><span class="browser-dot"></span>
+              <span class="browser-title">127.0.0.1:7860 · Knowledge Desk</span>
+            </div>
+            <img class="shot" src="assets/home.png" alt="Knowledge Desk 首页：三张模式卡片、三个示例问题、底部三个模式开关" width="1800" height="931">
+            <div class="floating-card">
+              <span class="live-dot"></span>
+              <span>v1.0-demo · 本地一键启动</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="status-strip" aria-label="发布状态">
+          <div class="status-item">
+            <span class="status-icon">01</span>
+            <span><strong>项目主页 · 公网可访问</strong>GitHub Pages</span>
+          </div>
+          <div class="status-item">
+            <span class="status-icon">02</span>
+            <span><strong>源码 · 公开</strong>main 分支，含 start.bat / stop.bat</span>
+          </div>
+          <div class="status-item">
+            <span class="status-icon">03</span>
+            <span><strong>发布包 · v1.0-demo</strong>Windows 一键包，可下载</span>
+          </div>
+          <div class="status-item">
+            <span class="status-icon">04</span>
+            <span><strong>验证 · 49 项测试</strong>20/20 作答，14/14 拒答</span>
+          </div>
+        </div>
+      </section>
+
+      <section id="fit" style="border-top:0; padding-top:36px;">
+        <div class="section-head">
+          <div>
+            <p class="kicker">JD Fit</p>
+            <h2>四条 JD，四条能落到代码里的对应。</h2>
+          </div>
+          <p class="section-intro">
+            不是“参与过”，是每一段都能指出文件、接口和取舍。多 Agent 协作没有生产案例，这点不包装；作品里是固定四角色 + 校验，边界照实讲。
+          </p>
+        </div>
+
+        <div class="fit-grid">
+          <article class="fit-card">
+            <div class="fit-card-top"><span class="fit-no">01 / RAG</span><span class="fit-tag">ingest → retrieve → rerank</span></div>
+            <h3>RAG 知识库</h3>
+            <p>结构优先切分，保留条目边界；bge-small-zh 语义 + TF-IDF 词法按 0.6 / 0.4 融合；交叉编码器重排，LLM 重排失败时退回启发式并上报实际方法名。上传支持 .md / .txt / .csv / .json / .pdf。</p>
+          </article>
+
+          <article class="fit-card">
+            <div class="fit-card-top"><span class="fit-no">02 / AGENT</span><span class="fit-tag">plan → tools → generate</span></div>
+            <h3>Agent 系统</h3>
+            <p><code>/api/agent</code> 在生成前加规划与工具调用：检索、库统计、文档清单、算术四个确定性工具；模型规划最多 3 步。三道边界写在代码里：调用上限、同参重复中断、全失败退回归检索。</p>
+          </article>
+
+          <article class="fit-card">
+            <div class="fit-card-top"><span class="fit-no">03 / FASTAPI</span><span class="fit-tag">async · SSE · recovery</span></div>
+            <h3>FastAPI 接口</h3>
+            <p>阻塞调用丢线程池，增量通过 <code>asyncio.Queue</code> 回传给 SSE；<code>request_id</code> 幂等重放、失败恢复、<code>/api/metrics</code> 自报请求与拒答率；可选 token 与按 IP 限流，默认关闭。</p>
+          </article>
+
+          <article class="fit-card">
+            <div class="fit-card-top"><span class="fit-no">04 / FRONTEND</span><span class="fit-tag">stream · citations · modes</span></div>
+            <h3>前端对话与流式</h3>
+            <p>React 18 + TypeScript，<code>fetch + ReadableStream</code> 手写 SSE 帧解析（EventSource 不支持 POST）；三阶段进度、逐字渲染、引用可展开；Agent 模式把 plan / tool 事件渲染成执行计划卡片。</p>
+          </article>
+        </div>
+
+        <div class="metrics" aria-label="关键数字">
+          <div class="metric"><span class="metric-num">49</span><span class="metric-label">项自动化测试全过<small>pytest，本机 / 云主机复跑</small></span></div>
+          <div class="metric"><span class="metric-num">20/20</span><span class="metric-label">有答案题全部作答<small>引用全部在范围内</small></span></div>
+          <div class="metric"><span class="metric-num">14/14</span><span class="metric-label">离题题全部拒答<small>零漏放</small></span></div>
+          <div class="metric"><span class="metric-num">258–539</span><span class="metric-label">team 中位延迟 / ms<small>本机 258 ms；云主机 539 ms</small></span></div>
+          <div class="metric"><span class="metric-num">0.128</span><span class="metric-label">拒答题的覆盖分<small>低于 0.35 整条拒答</small></span></div>
+          <div class="metric"><span class="metric-num">0.95</span><span class="metric-label">Recall@3<small>20 条人工改写提问</small></span></div>
+        </div>
+      </section>
+
+      <section id="demo">
+        <div class="section-head">
+          <div>
+            <p class="kicker">44-Second Demo</p>
+            <h2>同一题，三个模式，同一套证据。</h2>
+          </div>
+          <p class="section-intro">
+            43.96 秒，1280×960，含片头片尾与五条烧入字幕。先看首页，再问“文档切分为什么要按结构切”，最后用同一题对比普通问答、Agent、多角色三个入口。
+          </p>
+        </div>
+
+        <div class="video-card">
+          <video controls preload="metadata" poster="assets/home.png" aria-label="Knowledge Desk 44 秒演示视频">
+            <source src="assets/demo.mp4" type="video/mp4">
+            你的浏览器不支持视频播放，可直接下载 <a href="assets/demo.mp4">demo.mp4</a>。
+          </video>
+          <div class="video-meta">
+            <span>43.96 s · 1280 × 960 · 346 KB · 无旁白 / 字幕烧入</span>
+            <a href="https://github.com/1ouxilisi/knowledge-desk/blob/main/docs/%E6%BC%94%E7%A4%BA%E8%A7%86%E9%A2%91_Knowledge_Desk.mp4" target="_blank" rel="noopener">在 GitHub 查看原始视频 ↗</a>
+          </div>
+        </div>
+
+        <div class="gallery" aria-label="界面截图">
+          <figure>
+            <img src="assets/home.png" alt="首页：三张模式卡片、三个示例、底部三模式开关" loading="lazy" width="1800" height="931">
+            <figcaption><strong>首页。</strong>三张模式卡片、三个示例问题；对话开始后示例自动消失，底部三个开关可在同一题上当场切换。</figcaption>
+          </figure>
+          <figure>
+            <img src="assets/answer.png" alt="快速问答：答案、三阶段进度、三条引用" loading="lazy" width="1800" height="931">
+            <figcaption><strong>快速问答。</strong>检索、重排、生成三阶段进度；回答逐字出现，三条引用可展开回查。</figcaption>
+          </figure>
+          <figure>
+            <img src="assets/agent.png" alt="Agent 模式：执行计划、doc_stats 工具调用与答案" loading="lazy" width="1800" height="931">
+            <figcaption><strong>Agent 模式。</strong>执行计划卡片显示每步工具、参数、返回摘要与耗时；统计类问题走 <code>doc_stats</code>，不返回引用编号。</figcaption>
+          </figure>
+          <figure>
+            <img src="assets/team.png" alt="多角色模式：四角色轨迹、覆盖 0.128、整条拒答" loading="lazy" width="1280" height="960">
+            <figcaption><strong>多角色模式。</strong>retriever → analyst → writer → verifier 四角色轨迹；覆盖分 0.128，低于 0.35，整条换拒答，不输出半成品。</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section id="architecture">
+        <div class="section-head">
+          <div>
+            <p class="kicker">Architecture</p>
+            <h2>三条出字路径，共用一道覆盖下限。</h2>
+          </div>
+          <p class="section-intro">
+            同一个语料库对一个问句只能给一种答案。chat / agent / team 三条路径在生成前都过同一道交叉编码器守卫；工具结果豁免，因为求和、计数没有段落可判。
+          </p>
+        </div>
+
+        <pre class="arch-code"><span class="c-teal">Browser</span>  React 18 + TypeScript + Vite
+   │  POST /api/chat  |  /api/agent  |  /api/team
+   ▼
+<span class="c-teal">FastAPI</span>
+   ├─ <span class="c-orange">/api/chat</span>    SSE 单轮：检索 → 重排 → 生成 → 引用
+   ├─ <span class="c-orange">/api/agent</span>   SSE：规划 → 四个确定性工具 → 生成（最多 3 步）
+   └─ <span class="c-orange">/api/team</span>    JSON：retriever → analyst → writer → verifier
+   │
+   ▼
+<span class="c-teal">Coverage gate</span>  bge-reranker-base 交叉编码器
+   │  证据分 &lt; 0.35 → 整条拒答；doc_stats / calc 等工具结果豁免
+   ▼
+<span class="c-orange">Answer with citations</span>   /   <span class="c-orange">Refuse</span>
+   │
+   ├─ <span class="c-muted">/api/metrics</span>     请求数、拒答率、延迟
+   ├─ <span class="c-muted">/api/mcp_server</span>  stdio 四方法，不引 SDK
+   └─ <span class="c-muted">可选闸门</span>        RAG_API_TOKEN / RAG_RATE_LIMIT，默认关闭</pre>
+
+        <p class="arch-note">
+          技术栈：FastAPI · Pydantic · React 18 · TypeScript · Vite · Tailwind。检索与重排自研，未使用 LangChain 等框架。
+        </p>
+      </section>
+
+      <section id="evidence">
+        <div class="section-head">
+          <div>
+            <p class="kicker">Evidence</p>
+            <h2>发布证据，不是一句“做完了”。</h2>
+          </div>
+          <p class="section-intro">
+            公网可查的四处：项目主页、源码、v1.0-demo 发布包、验证日志。应用本身不冒充 24/7 在线服务——本地一键启动，Docker 单镜像可部署，公网实例按需提供。
+          </p>
+        </div>
+
+        <div class="evidence-grid">
+          <div>
+            <table class="evidence-table">
+              <tbody>
+                <tr><th>项目主页</th><td>本页 · GitHub Pages · 2026-12-14 发布</td></tr>
+                <tr><th>源码</th><td><a href="https://github.com/1ouxilisi/knowledge-desk" target="_blank" rel="noopener">github.com/1ouxilisi/knowledge-desk</a> · main 公开</td></tr>
+                <tr><th>发布包</th><td><a href="https://github.com/1ouxilisi/knowledge-desk/releases/tag/v1.0-demo" target="_blank" rel="noopener">Release v1.0-demo</a> · Windows 一键包</td></tr>
+                <tr><th>44 秒实录</th><td><a href="assets/demo.mp4">demo.mp4</a> · 346 KB · 字幕烧入</td></tr>
+                <tr><th>验证日志</th><td><a href="assets/pytest.log">pytest.log</a> / <a href="assets/eval_team.log">eval_team.log</a></td></tr>
+                <tr><th>界面截图</th><td>home / answer / agent / team，四张原始 PNG</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div>
+            <pre class="terminal"><span class="dim"># 云主机 · 2026-12-14 复跑</span>
+$ pytest tests -q
+<span class="ok">49 passed, 1 warning</span>
+
+$ python tools/eval_team.py
+有答案 20 条：作答 <span class="ok">20</span> / 引用在范围内 <span class="ok">20</span>
+离题 14 条：拒答 <span class="ok">14</span> / 漏放 <span class="ok">0</span>
+中位 <span class="ok">539 ms</span>  <span class="dim">（本机 Windows 另一次为 258 ms）</span>
+
+$ curl /api/health
+<span class="ok">{"ok":true}</span>
+
+<span class="dim"># 三端点同题同判（本机）</span>
+混合检索的权重怎么定
+  chat 330 ms 拒 / agent 387 ms 拒 / team 0.13 364 ms 拒
+文档切分为什么要按结构切
+  chat 477 ms 答 / agent 474 ms 答 / team 1.00 352 ms 答</pre>
+            <div class="log-links">
+              <a href="assets/pytest.log" target="_blank" rel="noopener">完整 pytest 日志 ↗</a>
+              <a href="assets/eval_team.log" target="_blank" rel="noopener">完整 team 评测日志 ↗</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="reproduce">
+        <div class="section-head">
+          <div>
+            <p class="kicker">Reproduce</p>
+            <h2>三种跑法，都能落到同一个首页。</h2>
+          </div>
+          <p class="section-intro">
+            Windows 双击最省事；Docker 一条命令出镜像；源码方式适合 Linux / macOS。首次都要联网下载模型，缓存后冷启动约 40 秒。
+          </p>
+        </div>
+
+        <div class="repro-grid">
+          <article class="repro-card">
+            <h3>Windows · 一键包</h3>
+            <p>下载 release 里的 zip，解压后双击 <code>start.bat</code>。脚本会检查端口、创建 .venv、装依赖、下模型，健康后才打开浏览器。</p>
+            <pre class="mini-code">1. 下载 knowledge-desk-windows-demo.zip
+2. 解压，双击 start.bat
+3. 首次联网下载约 1.2 GB 模型
+4. 自动打开 http://127.0.0.1:7860</pre>
+          </article>
+
+          <article class="repro-card">
+            <h3>Docker · 单镜像</h3>
+            <p>仓库根目录有 Dockerfile：Node 构建前端，Python 运行时装 FastAPI，产物同镜像。适合 Linux 服务器或本地 Docker。</p>
+            <pre class="mini-code">docker build -t knowledge-desk .
+docker run --rm -p 7860:8100 knowledge-desk
+# 打开 http://127.0.0.1:7860</pre>
+          </article>
+
+          <article class="repro-card">
+            <h3>源码 · venv</h3>
+            <p>适合已经装了 Python 3.12 的机器。只装 backend 依赖即可；前端 dist 已随仓库提交，不用再 npm build。</p>
+            <pre class="mini-code">git clone https://github.com/1ouxilisi/knowledge-desk.git
+cd knowledge-desk/backend
+python -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/uvicorn app.main:app --port 7860</pre>
+          </article>
+        </div>
+      </section>
+
+      <section id="limits">
+        <div class="section-head">
+          <div>
+            <p class="kicker">Known Limits</p>
+            <h2>边界写在 README 里，不藏。</h2>
+          </div>
+          <p class="section-intro">
+            这是一份求职作品，不是多租户产品。下面五条是它的真实边界；能讲清边界，比把每个指标都吹到满分更有用。
+          </p>
+        </div>
+
+        <div class="limits">
+          <div class="limit-item"><span class="limit-num">01</span><span>本地优先。公网项目页是静态页，不是常驻在线实例；要看运行中的应用，双击 <code>start.bat</code> 或起 Docker。</span></div>
+          <div class="limit-item"><span class="limit-num">02</span><span>索引在进程内存，重启需重新上传文档；没有做持久化与多租户隔离，不适合直接当团队生产服务。</span></div>
+          <div class="limit-item"><span class="limit-num">03</span><span>首次要下载约 1.2 GB 模型；缓存后冷启动约 40 秒。公网免费托管要登录 / 绑卡，所以没有把会轮换的隧道地址写进材料。</span></div>
+          <div class="limit-item"><span class="limit-num">04</span><span>20 条检索评测与 20 条规划评测都是自建集，能反映方案之间的相对差异，不足以代表真实流量分布；不是盲测。</span></div>
+          <div class="limit-item"><span class="limit-num">05</span><span>多 Agent 是固定四角色 + 校验，不是生产多 Agent 协作；没有工具市场的动态编排，也没有跨会话记忆。</span></div>
+          <div class="limit-item"><span class="limit-num">06</span><span>拒答守卫挡得住明显离题，挡不住所有近题；“多轮对话里检索要注意什么”给 0.458，仍然作答。它是守卫，不是判官。</span></div>
+        </div>
+      </section>
+
+      <section id="download">
+        <div class="section-head">
+          <div>
+            <p class="kicker">Download</p>
+            <h2>拿走它，跑一遍。</h2>
+          </div>
+          <p class="section-intro">
+            代码、发布包、视频都在公网。建议先看 44 秒视频，再下载 Windows 包；如果要看源码，从 main 分支进。
+          </p>
+        </div>
+
+        <div class="link-grid">
+          <a class="link-card" href="https://github.com/1ouxilisi/knowledge-desk" target="_blank" rel="noopener">
+            <span class="small">Source</span>
+            <strong>GitHub 仓库</strong>
+            <span>main 分支，含 backend / frontend / start.bat / Dockerfile / 49 项测试</span>
+            <span class="arrow">打开仓库 ↗</span>
+          </a>
+          <a class="link-card" href="https://github.com/1ouxilisi/knowledge-desk/releases/tag/v1.0-demo" target="_blank" rel="noopener">
+            <span class="small">Release</span>
+            <strong>v1.0-demo Windows 包</strong>
+            <span>解压后双击 start.bat；首次联网下模型，之后离线启动</span>
+            <span class="arrow">去下载 ↗</span>
+          </a>
+          <a class="link-card" href="assets/demo.mp4">
+            <span class="small">Video</span>
+            <strong>44 秒实录</strong>
+            <span>1280×960，346 KB，五条烧入字幕；不依赖网络也能看</span>
+            <span class="arrow">播放 / 下载 ↗</span>
+          </a>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer>
+    <div class="wrap footer-inner">
+      <span>Knowledge Desk · v1.0-demo · 2026-12-14</span>
+      <span>Built by <a href="https://github.com/1ouxilisi" target="_blank" rel="noopener">Hongxin Zhang</a> · <a href="https://github.com/1ouxilisi/knowledge-desk" target="_blank" rel="noopener">Source</a></span>
+    </div>
+  </footer>
+</body>
+</html>
