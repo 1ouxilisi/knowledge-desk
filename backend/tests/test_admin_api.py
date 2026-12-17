@@ -420,3 +420,40 @@ def test_audit_endpoints_require_admin(client) -> None:
     login(client, "staff@example.com", "member-pass-1")
     assert client.get("/api/admin/audit").status_code == 403
     assert client.get("/api/admin/audit/export.csv").status_code == 403
+
+
+def test_admin_lexicon_update_persists_and_rebuilds(client) -> None:
+    from app import lexicon
+
+    previous = lexicon.current_terms()
+    try:
+        login(client)
+        ws = client.post("/api/admin/workspaces", json={"name": "词典库"}).json()
+        store = client.registry.get(ws["id"])
+        store.add_document("故障排查", "研发团队使用混合检索排查工单。")
+        assert "混合检索" not in store._df
+
+        response = client.put("/api/admin/lexicon", json={"terms": [" 混合检索 ", "FastAPI"]})
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert payload["terms"] == ["混合检索", "fastapi"]
+        assert payload["rebuilt_workspaces"] >= 1
+        assert "混合检索" in client.registry.get(ws["id"])._df
+
+        current = client.get("/api/admin/lexicon").json()
+        assert current["terms"] == ["混合检索", "fastapi"]
+        assert current["max_terms"] == 200
+        row = client.db.query_one("SELECT value FROM settings WHERE key='custom_terms'")
+        assert "混合检索" in row["value"]
+        audit = client.get("/api/admin/audit", params={"action": "lexicon.update"}).json()
+        assert audit["total"] == 1
+
+        bad = client.put("/api/admin/lexicon", json={"terms": ["a"]})
+        assert bad.status_code == 400
+
+        client.cookies.clear()
+        login(client, "staff@example.com", "member-pass-1")
+        assert client.get("/api/admin/lexicon").status_code == 403
+        assert client.put("/api/admin/lexicon", json={"terms": []}).status_code == 403
+    finally:
+        lexicon.configure_custom_terms(list(previous))

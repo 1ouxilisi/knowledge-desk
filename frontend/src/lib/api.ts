@@ -81,6 +81,12 @@ export const api = {
   logout: () => request<{ ok: boolean }>("/api/admin/logout", { method: "POST" }),
   quota: () =>
     request<{ day: string; limit: number; items: QuotaItem[] }>("/api/admin/quota"),
+  lexicon: () => request<{ terms: string[]; max_terms: number }>("/api/admin/lexicon"),
+  updateLexicon: (terms: string[]) =>
+    request<{ terms: string[]; max_terms: number; rebuilt_workspaces: number }>(
+      "/api/admin/lexicon",
+      { method: "PUT", body: JSON.stringify({ terms }) }
+    ),
 
   workspaces: () => request<{ items: Workspace[] }>("/api/admin/workspaces"),
   createWorkspace: (name: string, description = "") =>

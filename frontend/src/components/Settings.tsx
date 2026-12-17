@@ -31,6 +31,7 @@ const ACTION_LABEL: Record<string, string> = {
   "user.password_reset": "重置密码",
   "user.password_change": "修改密码",
   "backup.export": "导出备份",
+  "lexicon.update": "更新领域词典",
 };
 
 const TABS = ["成员", "审计", "备份"] as const;
@@ -49,6 +50,8 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
   const [myQuota, setMyQuota] = useState<QuotaSnapshot | null>(null);
   const [quotaItems, setQuotaItems] = useState<Record<string, QuotaItem>>({});
   const [quotaLimit, setQuotaLimit] = useState(0);
+  const [lexiconText, setLexiconText] = useState("");
+  const [lexiconMax, setLexiconMax] = useState(200);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState("member");
@@ -62,11 +65,12 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
       const me = await api.me();
       setMyQuota(me.quota ?? null);
       if (isAdmin) {
-        const [m, a, w, q] = await Promise.all([
+        const [m, a, w, q, lx] = await Promise.all([
           api.members(),
           api.audit(150),
           api.workspaces(),
           api.quota(),
+          api.lexicon(),
         ]);
         setMembers(m.items);
         setAudit(a.items);
@@ -76,6 +80,8 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
         setWorkspaces(w.items);
         setQuotaItems(Object.fromEntries(q.items.map((item) => [item.user_id, item])));
         setQuotaLimit(q.limit);
+        setLexiconText(lx.terms.join(", "));
+        setLexiconMax(lx.max_terms);
         const entries = await Promise.all(
           w.items.map(async (ws) => {
             const access = await api.workspaceMembers(ws.id);
@@ -145,6 +151,23 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
       }
       setNote({ kind: "ok", text: enabled ? "已授予知识库访问权限" : "已撤销知识库访问权限" });
       await load();
+    } catch (error) {
+      setNote({ kind: "err", text: (error as Error).message });
+    }
+  }
+
+  async function saveLexicon() {
+    const terms = lexiconText
+      .split(/[,，\n]/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    try {
+      const result = await api.updateLexicon(terms);
+      setLexiconText(result.terms.join(", "));
+      setNote({
+        kind: "ok",
+        text: `领域词典已保存（${result.terms.length} 个词条），已重建 ${result.rebuilt_workspaces} 个知识库的词法索引`,
+      });
     } catch (error) {
       setNote({ kind: "err", text: (error as Error).message });
     }
@@ -252,6 +275,30 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
 
               {isAdmin && (
                 <>
+                  <section>
+                    <h3 className="text-[11px] font-medium text-ink-600">领域词典</h3>
+                    <p className="mt-1 text-[10px] leading-relaxed text-ink-400">
+                      专有名词、产品型号或内部术语，用逗号分隔，最多 {lexiconMax} 个（每个 2–30 字）。
+                      保存后立即重建各知识库的词法索引；原字符级分词保留，词典词额外作为整词加权。
+                    </p>
+                    <div className="mt-2 flex gap-2">
+                      <textarea
+                        value={lexiconText}
+                        onChange={(event) => setLexiconText(event.target.value)}
+                        rows={2}
+                        placeholder="例如：混合检索, 工单系统, FastAPI"
+                        className="min-w-0 flex-1 resize-y rounded border border-slate-200 px-2 py-1.5 text-[12px] outline-none focus:border-accent-400"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void saveLexicon()}
+                        className="self-start rounded bg-ink-900 px-3 py-1.5 text-[11px] text-white"
+                      >
+                        保存
+                      </button>
+                    </div>
+                  </section>
+
                   <section>
                     <h3 className="text-[11px] font-medium text-ink-600">新增成员</h3>
                     <div className="mt-2 flex flex-wrap gap-2">

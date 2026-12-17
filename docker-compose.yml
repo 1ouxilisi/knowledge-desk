@@ -47,6 +47,7 @@ services:
       RAG_LOGIN_LOCK_SECONDS: ${KD_LOGIN_LOCK_SECONDS:-300}
       RAG_IDEMPOTENCY_LIMIT: ${KD_IDEMPOTENCY_LIMIT:-256}
       RAG_IDEMPOTENCY_TTL: ${KD_IDEMPOTENCY_TTL:-86400}
+      RAG_CUSTOM_TERMS: ${KD_CUSTOM_TERMS:-}
     volumes:
       - kd-data:/data
     healthcheck:

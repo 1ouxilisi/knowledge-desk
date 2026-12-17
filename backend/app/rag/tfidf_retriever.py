@@ -11,6 +11,7 @@ from collections import Counter
 from typing import Any, Dict, List, Tuple
 
 from .corpus import item_to_text
+from .. import lexicon
 from .retriever import Retriever
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
@@ -21,6 +22,7 @@ def tokenize(text: str) -> List[str]:
     text = text.lower()
     tokens = _TOKEN_RE.findall(text)
     tokens.extend(_CJK_RE.findall(text))
+    tokens.extend(lexicon.find_terms(text))
     return tokens
 
 

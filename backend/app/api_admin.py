@@ -19,6 +19,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import auth as auth_mod
+from . import lexicon as lexicon_mod
 from . import quota as quota_mod
 from .audit_report import render_audit_csv
 from .config import settings
@@ -164,6 +165,49 @@ def me(user: auth_mod.User = Depends(current_user)) -> Dict[str, Any]:
             "used": quota["used"],
             "remaining": quota["remaining"],
         },
+    }
+
+
+class LexiconUpdate(BaseModel):
+    terms: List[str]
+
+
+@router.get("/lexicon")
+def get_lexicon(user: auth_mod.User = Depends(require_admin)) -> Dict[str, Any]:
+    return {
+        "terms": list(lexicon_mod.current_terms()),
+        "max_terms": lexicon_mod.MAX_TERMS,
+    }
+
+
+@router.put("/lexicon")
+def put_lexicon(
+    req: LexiconUpdate, user: auth_mod.User = Depends(require_admin)
+) -> Dict[str, Any]:
+    st = state()
+    try:
+        terms = lexicon_mod.validate_terms(req.terms)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    configured = lexicon_mod.configure_custom_terms(list(terms))
+    st.db.execute(
+        "INSERT INTO settings(key, value) VALUES ('custom_terms', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (json.dumps(list(configured), ensure_ascii=False),),
+    )
+    workspaces = list_workspaces(st.db)
+    for ws in workspaces:
+        st.registry.get(ws.id).rebuild()
+    st.db.audit(
+        user.id,
+        "lexicon.update",
+        f"{len(configured)} terms",
+        ", ".join(configured)[:300],
+    )
+    return {
+        "terms": list(configured),
+        "max_terms": lexicon_mod.MAX_TERMS,
+        "rebuilt_workspaces": len(workspaces),
     }
 
 

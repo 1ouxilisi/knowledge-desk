@@ -56,6 +56,7 @@ from .config import settings
 from .db import Database, default_db_path
 from .followup import retrieval_query as rewrite_followup_query
 from .idempotency import IdempotencyStore, default_limit, default_ttl_seconds
+from . import lexicon
 from .ingest import UnsupportedFile, parse_upload
 from .limits import LIMITER, client_key, token_from_env
 from .metrics import METRICS
@@ -91,6 +92,7 @@ if EPHEMERAL:
     store = KnowledgeStore(settings.chunk_size, settings.chunk_overlap)
 else:
     _database = Database(default_db_path())
+    lexicon.load_persisted_terms(_database)
     METRICS.attach(_database)
     _bootstrap_ws = default_workspace(_database)
     _default_workspace_id = _bootstrap_ws.id
