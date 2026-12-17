@@ -388,20 +388,42 @@ class AgentTaskStore:
         """Idempotent write: same task + workspace + content always maps to one id."""
         digest = hashlib.sha256(f"{workspace_id}|{task_id}|{content}".encode("utf-8")).hexdigest()
         note_id = f"note-{digest[:12]}"
+        now = _now()
         self.db.execute(
-            "INSERT OR IGNORE INTO agent_notes(id, workspace_id, content, task_id, created_at) "
-            "VALUES (?,?,?,?,?)",
-            (note_id, workspace_id, content, task_id, _now()),
+            "INSERT OR IGNORE INTO agent_notes("
+            "id, workspace_id, content, task_id, created_at, updated_at"
+            ") VALUES (?,?,?,?,?,?)",
+            (note_id, workspace_id, content, task_id, now, now),
         )
         return note_id
 
     def list_notes(self, workspace_id: str) -> List[Dict[str, Any]]:
         rows = self.db.query(
-            "SELECT id, content, task_id, created_at FROM agent_notes "
-            "WHERE workspace_id=? ORDER BY created_at DESC",
+            "SELECT id, content, task_id, created_at, updated_at FROM agent_notes "
+            "WHERE workspace_id=? ORDER BY updated_at DESC, created_at DESC",
             (workspace_id,),
         )
         return [dict(row) for row in rows]
+
+    def update_note(
+        self, note_id: str, workspace_id: str, content: str
+    ) -> Optional[Dict[str, Any]]:
+        """Edit note content inside its workspace; task/audit stays untouched."""
+        row = self.db.query_one(
+            "SELECT id FROM agent_notes WHERE id=? AND workspace_id=?",
+            (note_id, workspace_id),
+        )
+        if row is None:
+            return None
+        self.db.execute(
+            "UPDATE agent_notes SET content=?, updated_at=? WHERE id=? AND workspace_id=?",
+            (content, _now(), note_id, workspace_id),
+        )
+        saved = self.db.query_one(
+            "SELECT id, content, task_id, created_at, updated_at FROM agent_notes WHERE id=?",
+            (note_id,),
+        )
+        return dict(saved) if saved is not None else None
 
     def delete_note(self, note_id: str, workspace_id: str) -> bool:
         """Delete one note inside its workspace; tasks and audit events stay."""

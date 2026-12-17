@@ -69,6 +69,9 @@ def test_fresh_database_has_every_declared_column(tmp_path):
             "attempts", "approved", "approver", "approval_note", "summary",
             "elapsed_ms", "error", "updated_at",
         },
+        "agent_notes": {
+            "id", "workspace_id", "content", "task_id", "created_at", "updated_at",
+        },
         "agent_task_events": {
             "id", "task_id", "at", "event", "detail", "prev_hash", "hash",
         },

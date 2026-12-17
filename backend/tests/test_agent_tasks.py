@@ -722,3 +722,52 @@ def test_rerun_task_api_and_conflict_guard() -> None:
     ).json()
     assert client.post(f"/api/agent/tasks/{awaiting['task_id']}/rerun").status_code == 409
     assert client.post("/api/agent/tasks/not-a-task/rerun").status_code == 404
+
+
+def test_note_editing_persists_and_respects_workspace(tmp_path) -> None:
+    _db, store, kb, runtime = _runtime(tmp_path)
+    saved = runtime.create(kb, "记一条笔记：待编辑笔记")
+    assert runtime.approve(saved["task_id"], kb, approved=True)["status"] == "completed"
+    note = store.list_notes("")[0]
+    assert note["updated_at"] >= note["created_at"] > 0
+
+    assert store.update_note(note["id"], "wrong", "不能跨区编辑") is None
+    updated = store.update_note(note["id"], "", "  编辑后的笔记内容  ")
+    assert updated is not None
+    assert updated["content"] == "  编辑后的笔记内容  "
+    assert updated["updated_at"] >= note["updated_at"]
+    assert store.list_notes("")[0]["content"] == "  编辑后的笔记内容  "
+    assert store.get(saved["task_id"])["status"] == "completed"
+
+    client = TestClient(app)
+    created = client.post(
+        "/api/agent/tasks", json={"message": "记一条笔记：接口编辑笔记"}
+    ).json()
+    assert client.post(
+        f"/api/agent/tasks/{created['task_id']}/approve", json={"approved": True}
+    ).status_code == 200
+    notes = client.get("/api/agent/notes").json()["items"]
+    target = next(n for n in notes if n["content"] == "接口编辑笔记")
+    assert client.patch(
+        f"/api/agent/notes/{target['id']}?workspace=wrong",
+        json={"content": "越权修改"},
+    ).status_code == 404
+    assert client.patch(
+        f"/api/agent/notes/{target['id']}", json={"content": "   "}
+    ).status_code == 422
+    assert client.patch(
+        f"/api/agent/notes/{target['id']}", json={"content": "x" * 1001}
+    ).status_code == 422
+    edited = client.patch(
+        f"/api/agent/notes/{target['id']}",
+        json={"content": "  接口编辑后的笔记  "},
+    )
+    assert edited.status_code == 200
+    body = edited.json()
+    assert body["id"] == target["id"]
+    assert body["content"] == "接口编辑后的笔记"
+    listed = client.get("/api/agent/notes").json()["items"]
+    assert next(n for n in listed if n["id"] == target["id"])["content"] == "接口编辑后的笔记"
+    assert client.patch(
+        "/api/agent/notes/not-a-note", json={"content": "无"}
+    ).status_code == 404

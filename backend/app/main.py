@@ -258,6 +258,10 @@ class TaskApprovalRequest(BaseModel):
     approver: str = Field(default="", max_length=80)
 
 
+class NoteUpdateRequest(BaseModel):
+    content: str = Field(min_length=1, max_length=1000)
+
+
 def pick_store(workspace_id: Optional[str] = None):
     """Resolve a request's knowledge base to its store.
 
@@ -948,6 +952,24 @@ def cancel_agent_task(task_id: str) -> Dict[str, Any]:
 @app.get("/api/agent/notes")
 def list_agent_notes(workspace: Optional[str] = None) -> Dict[str, Any]:
     return {"items": TASK_STORE.list_notes(workspace or _default_workspace_id)}
+
+
+@app.patch("/api/agent/notes/{note_id}")
+def update_agent_note(
+    note_id: str,
+    req: NoteUpdateRequest,
+    workspace: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Edit a saved note in place; the originating task and audit remain intact."""
+    content = req.content.strip()
+    if not content:
+        raise HTTPException(422, "笔记内容不能为空")
+    updated = TASK_STORE.update_note(
+        note_id, workspace or _default_workspace_id, content
+    )
+    if updated is None:
+        raise HTTPException(404, "笔记不存在")
+    return updated
 
 
 @app.delete("/api/agent/notes/{note_id}")

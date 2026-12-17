@@ -136,6 +136,15 @@ export const api = {
     const suffix = params.toString();
     return request<{ items: AgentNote[] }>(`/api/agent/notes${suffix ? `?${suffix}` : ""}`);
   },
+  updateAgentNote: (noteId: string, content: string, workspace?: string) => {
+    const params = new URLSearchParams();
+    if (workspace) params.set("workspace", workspace);
+    const suffix = params.toString();
+    return request<AgentNote>(
+      `/api/agent/notes/${noteId}${suffix ? `?${suffix}` : ""}`,
+      { method: "PATCH", body: JSON.stringify({ content }) }
+    );
+  },
   deleteAgentNote: (noteId: string, workspace?: string) => {
     const params = new URLSearchParams();
     if (workspace) params.set("workspace", workspace);

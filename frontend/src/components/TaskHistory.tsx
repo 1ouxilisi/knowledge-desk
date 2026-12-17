@@ -6,6 +6,7 @@ type Props = {
   notes: AgentNote[];
   onOpen: (taskId: string) => void;
   onDelete: (taskId: string) => void;
+  onEditNote: (noteId: string, content: string) => void;
   onDeleteNote: (noteId: string) => void;
   onRefresh: () => void;
 };
@@ -35,9 +36,11 @@ function formatTime(seconds: number): string {
   });
 }
 
-export default function TaskHistory({ items, notes, onOpen, onDelete, onDeleteNote, onRefresh }: Props) {
+export default function TaskHistory({ items, notes, onOpen, onDelete, onEditNote, onDeleteNote, onRefresh }: Props) {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState("");
   if (items.length === 0 && notes.length === 0) return null;
 
   const keyword = query.trim().toLowerCase();
@@ -139,21 +142,78 @@ export default function TaskHistory({ items, notes, onOpen, onDelete, onDeleteNo
                 key={note.id}
                 className="rounded-lg border border-slate-100 bg-slate-50/60 px-2.5 py-1.5"
               >
-                <p className="whitespace-pre-wrap text-[11px] leading-relaxed text-ink-700">
-                  {note.content}
-                </p>
-                <div className="mt-1 flex items-center gap-2 font-mono text-[9px] text-ink-300">
-                  <span>{note.id}</span>
-                  <span className="ml-auto">{formatTime(note.created_at)}</span>
-                  <button
-                    type="button"
-                    aria-label={`删除笔记 ${note.id}`}
-                    onClick={() => onDeleteNote(note.id)}
-                    className="text-[10px] text-ink-300 transition-colors hover:text-red-500"
-                  >
-                    删除
-                  </button>
-                </div>
+                {editingId === note.id ? (
+                  <>
+                    <textarea
+                      value={editDraft}
+                      onChange={(event) => setEditDraft(event.target.value)}
+                      maxLength={1000}
+                      rows={3}
+                      aria-label={`编辑笔记内容 ${note.id}`}
+                      className="w-full resize-y rounded-lg border border-accent-500 bg-white px-2 py-1 text-[11px] leading-relaxed text-ink-700 outline-none"
+                    />
+                    <div className="mt-1 flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={!editDraft.trim()}
+                        onClick={() => {
+                          const content = editDraft.trim();
+                          if (!content) return;
+                          onEditNote(note.id, content);
+                          setEditingId(null);
+                        }}
+                        className="rounded bg-accent-500 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-accent-600 disabled:opacity-50"
+                      >
+                        保存
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingId(null)}
+                        className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[10px] text-ink-500 hover:bg-slate-50"
+                      >
+                        取消
+                      </button>
+                      <span className="ml-auto font-mono text-[9px] text-ink-300">
+                        {editDraft.trim().length}/1000
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="whitespace-pre-wrap text-[11px] leading-relaxed text-ink-700">
+                      {note.content}
+                    </p>
+                    <div className="mt-1 flex items-center gap-2 font-mono text-[9px] text-ink-300">
+                      <span>{note.id}</span>
+                      {typeof note.updated_at === "number" &&
+                        note.updated_at > note.created_at + 0.001 && (
+                          <span className="text-amber-600">已编辑</span>
+                        )}
+                      <span className="ml-auto">
+                        {formatTime(note.updated_at || note.created_at)}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`编辑笔记 ${note.id}`}
+                        onClick={() => {
+                          setEditingId(note.id);
+                          setEditDraft(note.content);
+                        }}
+                        className="text-[10px] text-ink-300 transition-colors hover:text-accent-600"
+                      >
+                        编辑
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`删除笔记 ${note.id}`}
+                        onClick={() => onDeleteNote(note.id)}
+                        className="text-[10px] text-ink-300 transition-colors hover:text-red-500"
+                      >
+                        删除
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
             ))}
           </div>

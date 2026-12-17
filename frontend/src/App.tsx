@@ -250,6 +250,19 @@ export default function App() {
     [messages, patch]
   );
 
+  const editNote = useCallback(async (noteId: string, content: string) => {
+    try {
+      const workspace = authMode === "ready" ? workspaceId ?? undefined : undefined;
+      const updated = await api.updateAgentNote(noteId, content, workspace);
+      setNotes((prev) =>
+        prev.map((note) => (note.id === noteId ? updated : note))
+      );
+    } catch {
+      /* stale note or validation race: refresh restores the saved state */
+      void refreshTasks();
+    }
+  }, [authMode, workspaceId, refreshTasks]);
+
   const deleteNote = useCallback(async (noteId: string) => {
     if (!window.confirm("删除这条笔记？此操作不可恢复。")) return;
     try {
@@ -543,6 +556,7 @@ export default function App() {
             notes={notes}
             onOpenTask={openTask}
             onDeleteTask={deleteTask}
+            onEditNote={editNote}
             onDeleteNote={deleteNote}
             onRefreshTasks={refreshTasks}
             hasDocuments={authMode === "ready" ? docs.length > 0 : undefined}

@@ -23,7 +23,7 @@ import threading
 from pathlib import Path
 from typing import Optional
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 # A column definition that can be appended to an existing table. Every column
 # in _SCHEMA is written in exactly this shape (name, type, optional default),
@@ -169,7 +169,8 @@ CREATE TABLE IF NOT EXISTS agent_notes (
     workspace_id TEXT NOT NULL DEFAULT '',
     content      TEXT NOT NULL,
     task_id      TEXT NOT NULL DEFAULT '',
-    created_at   REAL NOT NULL
+    created_at   REAL NOT NULL,
+    updated_at   REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_agent_notes_ws ON agent_notes(workspace_id, created_at DESC);
 

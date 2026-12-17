@@ -141,6 +141,7 @@ export type AgentNote = {
   content: string;
   task_id: string;
   created_at: number;
+  updated_at?: number;
 };
 
 export type TaskAction = "approve" | "reject" | "cancel" | "resume" | "retry" | "rerun";
