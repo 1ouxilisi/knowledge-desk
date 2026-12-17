@@ -9,6 +9,11 @@ type Props = {
   statusFilter: string;
   onQueryChange: (value: string) => void;
   onStatusChange: (value: string) => void;
+  noteQuery: string;
+  noteTotal: number;
+  noteLoadingMore?: boolean;
+  onNoteQueryChange: (value: string) => void;
+  onNoteLoadMore: () => void;
   notes: AgentNote[];
   onOpen: (taskId: string) => void;
   onDelete: (taskId: string) => void;
@@ -52,6 +57,11 @@ export default function TaskHistory({
   statusFilter,
   onQueryChange,
   onStatusChange,
+  noteQuery,
+  noteTotal,
+  noteLoadingMore,
+  onNoteQueryChange,
+  onNoteLoadMore,
   notes,
   onOpen,
   onDelete,
@@ -64,10 +74,13 @@ export default function TaskHistory({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
   const hasActiveFilter = Boolean(query.trim()) || statusFilter !== "all";
-  if (items.length === 0 && notes.length === 0 && !hasActiveFilter) return null;
+  const hasActiveNoteFilter = Boolean(noteQuery.trim());
+  if (items.length === 0 && notes.length === 0 && !hasActiveFilter && !hasActiveNoteFilter) return null;
 
   const totalCount = Math.max(total, items.length);
+  const noteTotalCount = Math.max(noteTotal, notes.length);
   const showTaskPanel = items.length > 0 || hasActiveFilter || totalCount > 0;
+  const showNotesPanel = notes.length > 0 || hasActiveNoteFilter || noteTotalCount > 0;
 
   return (
     <div className="mb-4 grid gap-3 md:grid-cols-2">
@@ -171,14 +184,22 @@ export default function TaskHistory({
       </div>
       )}
 
-      {notes.length > 0 && (
+      {showNotesPanel && (
         <div className="rounded-xl border border-slate-200/80 bg-white px-3 py-2.5">
           <div className="flex items-center gap-2">
             <span className="text-[11px] font-medium text-ink-600">已保存笔记</span>
-            <span className="font-mono text-[9px] text-ink-300">{notes.length} 条</span>
+            <span className="font-mono text-[9px] text-ink-300">
+              {notes.length < noteTotalCount ? `${notes.length}/${noteTotalCount} 条` : `${noteTotalCount} 条`}
+            </span>
           </div>
-          <div className="mt-2 flex max-h-[180px] flex-col gap-1.5 overflow-y-auto">
-            {notes.slice(0, 8).map((note) => (
+          <input
+            value={noteQuery}
+            onChange={(event) => onNoteQueryChange(event.target.value)}
+            placeholder="搜索笔记…"
+            className="mt-2 w-full rounded-lg border border-slate-200 px-2 py-1 text-[10px] text-ink-700 outline-none placeholder:text-ink-300 focus:border-accent-500"
+          />
+          <div className="mt-2 flex max-h-[220px] flex-col gap-1.5 overflow-y-auto">
+            {notes.map((note) => (
               <div
                 key={note.id}
                 className="rounded-lg border border-slate-100 bg-slate-50/60 px-2.5 py-1.5"
@@ -257,7 +278,24 @@ export default function TaskHistory({
                 )}
               </div>
             ))}
+            {notes.length === 0 && (
+              <p className="py-2 text-center text-[10px] text-ink-300">没有匹配的笔记</p>
+            )}
           </div>
+          {noteTotalCount > notes.length && (
+            <div className="mt-1.5 flex justify-center">
+              <button
+                type="button"
+                disabled={noteLoadingMore}
+                onClick={onNoteLoadMore}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[10px] text-ink-500 hover:bg-slate-50 disabled:opacity-50"
+              >
+                {noteLoadingMore
+                  ? "加载中…"
+                  : `加载更多笔记（还有 ${noteTotalCount - notes.length} 条）`}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

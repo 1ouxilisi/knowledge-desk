@@ -883,3 +883,67 @@ def test_task_csv_export_neutralizes_spreadsheet_formulas() -> None:
     assert rows[0]["answer"].startswith("'+SUM")
     assert "\n第二行" in rows[0]["answer"]
     assert rows[0]["created_at"] == "2023-11-14 22:13:20 UTC"
+
+
+def test_note_list_search_pagination_and_workspace_isolation(tmp_path) -> None:
+    db = Database(tmp_path / "notes.db")
+    store = AgentTaskStore(db)
+    for index in range(5):
+        store.save_note(f"t-{index}", "ws-a", f"项目笔记 {index} 验收")
+    store.save_note("t-other", "ws-b", "项目笔记 其他工作区")
+    store.save_note("t-special", "ws-a", "唯一关键词的目标记录")
+    store.save_note("t-pct", "ws-a", "包含 100% 完成率 的笔记")
+    first = store.list_notes("ws-a", limit=2, offset=0)
+    assert len(first) == 2
+    assert store.count_notes("ws-a") == 7
+    second = store.list_notes("ws-a", limit=2, offset=2)
+    assert len(second) == 2
+    assert {item["id"] for item in first}.isdisjoint({item["id"] for item in second})
+    filtered = store.list_notes("ws-a", limit=10, offset=0, query="目标记录")
+    assert len(filtered) == 1 and "目标记录" in filtered[0]["content"]
+    assert store.count_notes("ws-a", "目标记录") == 1
+    assert store.count_notes("ws-a", "项目笔记") == 5
+    assert store.count_notes("ws-b", "项目笔记") == 1
+    assert store.list_notes("ws-a", query="其他工作区") == []
+    assert len(store.list_notes("ws-a", query="100%")) == 1
+    assert store.list_notes("ws-a", query="%") != []  # literal percent matches only real percent
+    assert all("100%" in item["content"] for item in store.list_notes("ws-a", query="%"))
+    assert len(store.list_notes("ws-a")) == 7  # legacy call without limit still returns all
+
+
+def test_note_list_api_filters_and_pagination() -> None:
+    import time
+
+    client = TestClient(app)
+    token = f"笔记分页{int(time.time() * 1000)}"
+    ids = []
+    for index in range(3):
+        created = client.post(
+            "/api/agent/tasks",
+            json={"message": f"记一条笔记：{token} 条目 {index}"},
+        ).json()
+        approved = client.post(
+            f"/api/agent/tasks/{created['task_id']}/approve",
+            json={"approved": True},
+        )
+        assert approved.status_code == 200
+        ids.append(created["task_id"])
+    page1 = client.get(
+        "/api/agent/notes", params={"q": token, "limit": 2, "offset": 0}
+    )
+    assert page1.status_code == 200
+    body1 = page1.json()
+    assert body1["total"] == 3 and body1["limit"] == 2 and body1["offset"] == 0
+    assert len(body1["items"]) == 2
+    page2 = client.get(
+        "/api/agent/notes", params={"q": token, "limit": 2, "offset": 2}
+    ).json()
+    assert page2["total"] == 3 and len(page2["items"]) == 1
+    seen = {item["id"] for item in body1["items"]} | {item["id"] for item in page2["items"]}
+    assert len(seen) == 3
+    assert all(token in item["content"] for item in body1["items"])
+    miss = client.get("/api/agent/notes", params={"q": token, "workspace": "other"}).json()
+    assert miss["items"] == [] and miss["total"] == 0
+    assert client.get("/api/agent/notes", params={"q": "x" * 101}).status_code == 422
+    assert client.get("/api/agent/notes", params={"offset": -1}).status_code == 422
+    assert client.get("/api/agent/notes", params={"limit": 101}).status_code == 422

@@ -984,8 +984,22 @@ def cancel_agent_task(task_id: str) -> Dict[str, Any]:
 
 
 @app.get("/api/agent/notes")
-def list_agent_notes(workspace: Optional[str] = None) -> Dict[str, Any]:
-    return {"items": TASK_STORE.list_notes(workspace or _default_workspace_id)}
+def list_agent_notes(
+    workspace: Optional[str] = None,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=10000),
+    q: Optional[str] = Query(default=None, max_length=100),
+) -> Dict[str, Any]:
+    """Saved notes for one workspace, newest first, with search and paging."""
+    workspace_id = workspace or _default_workspace_id
+    return {
+        "items": TASK_STORE.list_notes(
+            workspace_id, limit=limit, offset=offset, query=q or ""
+        ),
+        "total": TASK_STORE.count_notes(workspace_id, q or ""),
+        "limit": limit,
+        "offset": offset,
+    }
 
 
 @app.patch("/api/agent/notes/{note_id}")

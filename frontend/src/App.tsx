@@ -82,6 +82,9 @@ export default function App() {
   const [taskLoadingMore, setTaskLoadingMore] = useState(false);
   const [taskQuery, setTaskQuery] = useState("");
   const [taskStatus, setTaskStatus] = useState("all");
+  const [noteQuery, setNoteQuery] = useState("");
+  const [noteTotal, setNoteTotal] = useState(0);
+  const [noteLoadingMore, setNoteLoadingMore] = useState(false);
   const [mode, setMode] = useState<ChatMode>("fast");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const abortRef = useRef<(() => void) | null>(null);
@@ -171,17 +174,34 @@ export default function App() {
   const refreshTasks = useCallback(async () => {
     try {
       const workspace = authMode === "ready" ? workspaceId ?? undefined : undefined;
-      const [taskPayload, notePayload] = await Promise.all([
-        api.listAgentTasks(workspace, 20, 0, taskFilters()),
-        api.listAgentNotes(workspace),
-      ]);
+      const taskPayload = await api.listAgentTasks(workspace, 20, 0, taskFilters());
       setTaskHistory(taskPayload.items);
       setTaskTotal(taskPayload.total ?? taskPayload.items.length);
-      setNotes(notePayload.items);
     } catch {
       /* task history is auxiliary; keep the chat usable if it fails */
     }
   }, [authMode, workspaceId, taskFilters]);
+
+  const refreshNotes = useCallback(async () => {
+    try {
+      const workspace = authMode === "ready" ? workspaceId ?? undefined : undefined;
+      const notePayload = await api.listAgentNotes(
+        workspace,
+        50,
+        0,
+        noteQuery.trim() || undefined
+      );
+      setNotes(notePayload.items);
+      setNoteTotal(notePayload.total ?? notePayload.items.length);
+    } catch {
+      /* saved notes are auxiliary; keep the chat usable if it fails */
+    }
+  }, [authMode, workspaceId, noteQuery]);
+
+  const refreshPanel = useCallback(() => {
+    void refreshTasks();
+    void refreshNotes();
+  }, [refreshTasks, refreshNotes]);
 
   const loadMoreTasks = useCallback(async () => {
     if (taskLoadingMore || taskHistory.length >= taskTotal) return;
@@ -206,6 +226,29 @@ export default function App() {
     }
   }, [authMode, workspaceId, taskHistory.length, taskTotal, taskLoadingMore, taskFilters]);
 
+  const loadMoreNotes = useCallback(async () => {
+    if (noteLoadingMore || notes.length >= noteTotal) return;
+    setNoteLoadingMore(true);
+    try {
+      const workspace = authMode === "ready" ? workspaceId ?? undefined : undefined;
+      const payload = await api.listAgentNotes(
+        workspace,
+        50,
+        notes.length,
+        noteQuery.trim() || undefined
+      );
+      setNotes((prev) => {
+        const seen = new Set(prev.map((item) => item.id));
+        return [...prev, ...payload.items.filter((item) => !seen.has(item.id))];
+      });
+      setNoteTotal(payload.total ?? noteTotal);
+    } catch {
+      /* keep the currently loaded note page */
+    } finally {
+      setNoteLoadingMore(false);
+    }
+  }, [authMode, workspaceId, notes.length, noteTotal, noteLoadingMore, noteQuery]);
+
   useEffect(() => {
     if (authMode === "ready") void loadWorkspaces();
     if (authMode === "demo") void refresh();
@@ -218,6 +261,14 @@ export default function App() {
     }, taskQuery.trim() ? 250 : 0);
     return () => window.clearTimeout(timer);
   }, [mode, refreshTasks, taskQuery]);
+
+  useEffect(() => {
+    if (mode !== "task") return;
+    const timer = window.setTimeout(() => {
+      void refreshNotes();
+    }, noteQuery.trim() ? 250 : 0);
+    return () => window.clearTimeout(timer);
+  }, [mode, refreshNotes, noteQuery]);
 
   useEffect(() => {
     if (authMode === "ready" && workspaceId) void refresh();
@@ -250,7 +301,7 @@ export default function App() {
           ...taskMessageFields(task),
           taskBusy: false,
         }));
-        void refreshTasks();
+        refreshPanel();
       } catch (error) {
         patch(messageId, (item) => ({
           ...item,
@@ -259,7 +310,7 @@ export default function App() {
         }));
       }
     },
-    [patch, refreshTasks]
+    [patch, refreshPanel]
   );
 
   const openTask = useCallback(
@@ -294,11 +345,12 @@ export default function App() {
       setNotes((prev) =>
         prev.map((note) => (note.id === noteId ? updated : note))
       );
+      void refreshNotes();
     } catch {
       /* stale note or validation race: refresh restores the saved state */
-      void refreshTasks();
+      refreshPanel();
     }
-  }, [authMode, workspaceId, refreshTasks]);
+  }, [authMode, workspaceId, refreshNotes, refreshPanel]);
 
   const deleteNote = useCallback(async (noteId: string) => {
     if (!window.confirm("删除这条笔记？此操作不可恢复。")) return;
@@ -306,17 +358,20 @@ export default function App() {
       const workspace = authMode === "ready" ? workspaceId ?? undefined : undefined;
       await api.deleteAgentNote(noteId, workspace);
       setNotes((prev) => prev.filter((note) => note.id !== noteId));
+      setNoteTotal((current) => Math.max(0, current - 1));
+      void refreshNotes();
     } catch {
       /* stale or already deleted: refresh will reconcile */
-      void refreshTasks();
+      refreshPanel();
     }
-  }, [authMode, workspaceId, refreshTasks]);
+  }, [authMode, workspaceId, refreshNotes, refreshPanel]);
 
   const deleteTask = useCallback(async (taskId: string) => {
     if (!window.confirm("删除这条任务记录？已保存的笔记会保留。")) return;
     try {
       await api.deleteAgentTask(taskId);
       setTaskHistory((prev) => prev.filter((item) => item.task_id !== taskId));
+      setTaskTotal((current) => Math.max(0, current - 1));
       setMessages((prev) => {
         const index = prev.findIndex((item) => item.task?.task_id === taskId);
         if (index < 0) return prev;
@@ -597,6 +652,11 @@ export default function App() {
             taskStatus={taskStatus}
             onTaskQueryChange={setTaskQuery}
             onTaskStatusChange={setTaskStatus}
+            noteQuery={noteQuery}
+            noteTotal={noteTotal}
+            noteLoadingMore={noteLoadingMore}
+            onNoteQueryChange={setNoteQuery}
+            onNoteLoadMore={loadMoreNotes}
             notes={notes}
             onOpenTask={openTask}
             onDeleteTask={deleteTask}
@@ -610,7 +670,7 @@ export default function App() {
               const query = params.toString();
               return `/api/agent/tasks/export.csv${query ? `?${query}` : ""}`;
             })()}
-            onRefreshTasks={refreshTasks}
+            onRefreshTasks={refreshPanel}
             onLoadMoreTasks={loadMoreTasks}
             hasDocuments={authMode === "ready" ? docs.length > 0 : undefined}
           />

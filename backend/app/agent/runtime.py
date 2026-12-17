@@ -415,12 +415,44 @@ class AgentTaskStore:
         )
         return note_id
 
-    def list_notes(self, workspace_id: str) -> List[Dict[str, Any]]:
-        rows = self.db.query(
-            "SELECT id, content, task_id, created_at, updated_at FROM agent_notes "
-            "WHERE workspace_id=? ORDER BY updated_at DESC, created_at DESC",
-            (workspace_id,),
+    @staticmethod
+    def _note_filter(workspace_id: str, query: str = "") -> tuple[str, List[Any]]:
+        clause = " WHERE workspace_id=?"
+        params: List[Any] = [workspace_id]
+        if query.strip():
+            escaped = (
+                query.strip()
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_")
+            )
+            clause += " AND content LIKE ? ESCAPE '\\'"
+            params.append(f"%{escaped}%")
+        return clause, params
+
+    def count_notes(self, workspace_id: str, query: str = "") -> int:
+        clause, params = self._note_filter(workspace_id, query)
+        row = self.db.query_one(
+            f"SELECT COUNT(*) AS n FROM agent_notes{clause}", tuple(params)
         )
+        return int(row["n"]) if row is not None else 0
+
+    def list_notes(
+        self,
+        workspace_id: str,
+        limit: Optional[int] = None,
+        offset: int = 0,
+        query: str = "",
+    ) -> List[Dict[str, Any]]:
+        clause, params = self._note_filter(workspace_id, query)
+        sql = (
+            "SELECT id, content, task_id, created_at, updated_at FROM agent_notes"
+            f"{clause} ORDER BY updated_at DESC, created_at DESC"
+        )
+        if limit is not None:
+            sql += " LIMIT ? OFFSET ?"
+            params.extend([limit, offset])
+        rows = self.db.query(sql, tuple(params))
         return [dict(row) for row in rows]
 
     def update_note(

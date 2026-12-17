@@ -139,11 +139,19 @@ export const api = {
     }>(`/api/agent/tasks?${params.toString()}`);
   },
   getAgentTask: (taskId: string) => request<AgentTask>(`/api/agent/tasks/${taskId}`),
-  listAgentNotes: (workspace?: string) => {
-    const params = new URLSearchParams();
+  listAgentNotes: (workspace?: string, limit = 50, offset = 0, q?: string) => {
+    const params = new URLSearchParams({
+      limit: String(limit),
+      offset: String(offset),
+    });
     if (workspace) params.set("workspace", workspace);
-    const suffix = params.toString();
-    return request<{ items: AgentNote[] }>(`/api/agent/notes${suffix ? `?${suffix}` : ""}`);
+    if (q) params.set("q", q);
+    return request<{
+      items: AgentNote[];
+      total: number;
+      limit: number;
+      offset: number;
+    }>(`/api/agent/notes?${params.toString()}`);
   },
   updateAgentNote: (noteId: string, content: string, workspace?: string) => {
     const params = new URLSearchParams();
