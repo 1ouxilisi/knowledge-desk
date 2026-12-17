@@ -2,7 +2,27 @@
 
 import type { AgentAuditChain, AgentAuditOverview, AgentNote, AgentTask, AgentTaskSummary } from "./types";
 
-export type SessionUser = { id: string; email: string; role: "admin" | "member" };
+export type QuotaSnapshot = {
+  day: string;
+  limit: number;
+  used: number;
+  remaining: number | null;
+};
+
+export type QuotaItem = {
+  user_id: string;
+  email: string;
+  role: string;
+  used: number;
+  remaining: number | null;
+};
+
+export type SessionUser = {
+  id: string;
+  email: string;
+  role: "admin" | "member";
+  quota?: QuotaSnapshot;
+};
 
 export type Workspace = {
   id: string;
@@ -59,6 +79,8 @@ export const api = {
       body: JSON.stringify({ email, password }),
     }),
   logout: () => request<{ ok: boolean }>("/api/admin/logout", { method: "POST" }),
+  quota: () =>
+    request<{ day: string; limit: number; items: QuotaItem[] }>("/api/admin/quota"),
 
   workspaces: () => request<{ items: Workspace[] }>("/api/admin/workspaces"),
   createWorkspace: (name: string, description = "") =>

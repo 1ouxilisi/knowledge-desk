@@ -18,6 +18,7 @@ from collections import deque
 from typing import Deque, Dict, Optional, Tuple
 
 WINDOW_S = 60
+LOGIN_MAX_KEYS = 4096
 
 
 class RateLimiter:
@@ -66,3 +67,70 @@ def token_from_env(env: Optional[dict] = None) -> str:
 
 # Process-wide limiter, configured once from the environment.
 LIMITER = RateLimiter(int(os.environ.get("RAG_RATE_LIMIT", "0") or 0))
+
+class LoginGuard:
+    """Per-account failed-login throttle held in process memory.
+
+    After ``max_failures`` failures inside ``lock_seconds`` the account's email
+    is refused with 429 until the oldest failure ages out.  This is deliberately
+    account-level so rotating source IPs does not reset the count; trade-off is
+    that someone who knows an email can temporarily lock it, which is why the
+    lockout is short and configurable.  Restarting the process clears it.
+    """
+
+    def __init__(self, max_failures: int = 5, lock_seconds: int = 300) -> None:
+        self.max_failures = max(0, int(max_failures))
+        self.lock_seconds = max(1, int(lock_seconds))
+        self._lock = threading.Lock()
+        self._failures: Dict[str, Deque[float]] = {}
+
+    def retry_after(self, key: str, now: Optional[float] = None) -> int:
+        if self.max_failures <= 0:
+            return 0
+        current = time.monotonic() if now is None else now
+        with self._lock:
+            events = self._events(key, current)
+            if len(events) >= self.max_failures:
+                return max(1, int(self.lock_seconds - (current - events[0])) + 1)
+            return 0
+
+    def record_failure(self, key: str, now: Optional[float] = None) -> int:
+        if self.max_failures <= 0:
+            return 0
+        current = time.monotonic() if now is None else now
+        with self._lock:
+            if len(self._failures) >= LOGIN_MAX_KEYS and key not in self._failures:
+                self._failures.pop(next(iter(self._failures)), None)
+            events = self._events(key, current)
+            events.append(current)
+            if len(events) >= self.max_failures:
+                return max(1, int(self.lock_seconds - (current - events[0])) + 1)
+            return 0
+
+    def reset(self, key: str) -> None:
+        with self._lock:
+            self._failures.pop(key, None)
+
+    def reset_all(self) -> None:
+        with self._lock:
+            self._failures.clear()
+
+    def _events(self, key: str, current: float) -> Deque[float]:
+        events = self._failures.get(key)
+        if events is None:
+            events = deque(maxlen=self.max_failures)
+            self._failures[key] = events
+        while events and current - events[0] >= self.lock_seconds:
+            events.popleft()
+        if not events:
+            self._failures.pop(key, None)
+            events = deque(maxlen=self.max_failures)
+            self._failures[key] = events
+        return events
+
+
+# Process-wide failed-login throttle, configured once from the environment.
+LOGIN_GUARD = LoginGuard(
+    int(os.environ.get("RAG_LOGIN_MAX_FAILURES", "5") or 0),
+    int(os.environ.get("RAG_LOGIN_LOCK_SECONDS", "300") or 300),
+)

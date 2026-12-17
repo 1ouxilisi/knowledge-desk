@@ -41,6 +41,11 @@ class Settings:
     # Upload guard
     max_upload_mb: int = _int("RAG_MAX_UPLOAD_MB", 5)
 
+    # Per-user production guards (0 disables the corresponding guard)
+    user_daily_quota: int = _int("RAG_USER_DAILY_QUOTA", 200)
+    login_max_failures: int = _int("RAG_LOGIN_MAX_FAILURES", 5)
+    login_lock_seconds: int = _int("RAG_LOGIN_LOCK_SECONDS", 300)
+
     # Cross-encoder rerank. Optional: pulls a ~1.1 GB model on first use, so it
     # stays off unless asked for. When on, its 0-1 score also drives the refusal
     # threshold, which is the only measured signal that separates "on topic" from

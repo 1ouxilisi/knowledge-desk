@@ -42,6 +42,9 @@ services:
       RAG_RATE_LIMIT: ${KD_RATE_LIMIT:-30}
       # 会话有效期（秒），默认 7 天
       RAG_SESSION_TTL: ${KD_SESSION_TTL:-604800}
+      RAG_USER_DAILY_QUOTA: ${KD_USER_DAILY_QUOTA:-200}
+      RAG_LOGIN_MAX_FAILURES: ${KD_LOGIN_MAX_FAILURES:-5}
+      RAG_LOGIN_LOCK_SECONDS: ${KD_LOGIN_LOCK_SECONDS:-300}
     volumes:
       - kd-data:/data
     healthcheck:

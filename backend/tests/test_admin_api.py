@@ -324,3 +324,51 @@ def test_member_only_sees_granted_workspaces(client) -> None:
     login(client, "staff@example.com", "member-pass-1")
     assert client.get("/api/admin/workspaces").json()["items"] == []
     assert client.get(f"/api/admin/workspaces/{ws_a}/documents").status_code == 403
+
+
+def test_login_lockout_after_repeated_failures(client, monkeypatch) -> None:
+    from app.limits import LoginGuard
+
+    monkeypatch.setattr(api_admin, "LOGIN_GUARD", LoginGuard(max_failures=3, lock_seconds=60))
+    for _ in range(3):
+        response = client.post(
+            "/api/admin/login",
+            json={"email": "boss@example.com", "password": "wrong-pass"},
+        )
+        assert response.status_code == 401
+
+    blocked = client.post(
+        "/api/admin/login",
+        json={"email": "boss@example.com", "password": "admin-pass-1"},
+    )
+    assert blocked.status_code == 429
+    assert blocked.headers["Retry-After"]
+    assert "尝试次数过多" in blocked.json()["detail"]
+
+    # Locking one account must not block another account.
+    assert login(client, "staff@example.com", "member-pass-1")
+
+
+def test_admin_quota_overview_and_self_snapshot(client, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from app.quota import consume
+
+    monkeypatch.setattr(api_admin, "settings", SimpleNamespace(user_daily_quota=2))
+    login(client)
+    me = client.get("/api/admin/me").json()
+    assert me["quota"]["limit"] == 2 and me["quota"]["used"] == 0
+
+    consume(client.db, me["id"], 2)
+    consume(client.db, me["id"], 2)
+    me_after = client.get("/api/admin/me").json()
+    assert me_after["quota"]["used"] == 2 and me_after["quota"]["remaining"] == 0
+
+    overview = client.get("/api/admin/quota").json()
+    assert overview["limit"] == 2 and overview["day"] == me["quota"]["day"]
+    row = next(item for item in overview["items"] if item["user_id"] == me["id"])
+    assert row["used"] == 2 and row["remaining"] == 0
+
+    client.cookies.clear()
+    login(client, "staff@example.com", "member-pass-1")
+    assert client.get("/api/admin/quota").status_code == 403

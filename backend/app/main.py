@@ -58,6 +58,7 @@ from .ingest import UnsupportedFile, parse_upload
 from .limits import LIMITER, client_key, token_from_env
 from .metrics import METRICS
 from .persistent import PersistentKnowledgeStore, StoreRegistry
+from .quota import consume as consume_daily_quota
 from .rag.embedding import build_embedding_provider
 from .rag.llm import build_provider
 from .rerank import cross_score, rerank as rerank_candidates
@@ -200,13 +201,19 @@ def _ensure_admin(request: Request) -> None:
         raise HTTPException(403, "需要管理员权限")
 
 
+# Endpoints that start a model/tool workload count against the caller's daily
+# quota.  Admin writes, reads and uploads do not.
+QUOTA_PATHS = {"/api/chat", "/api/agent", "/api/team", "/api/agent/tasks"}
+
+
 @app.middleware("http")
 async def _guard(request, call_next):
-    """Optional bearer token, then a per-IP sliding window on /api/*.
+    """Optional bearer token, per-IP window, then per-user daily quota.
 
     /api/health stays open: the platform's own probe must never be rate limited.
     In product mode every non-admin data API also requires a valid login; demo
-    mode (RAG_EPHEMERAL=1) stays open by design.
+    mode (RAG_EPHEMERAL=1) stays open by design.  Per-user quota is persisted in
+    SQLite and applies to the four generation entry points in product mode.
     """
     path = request.url.path
     if path.startswith("/api/") and path != "/api/health":
@@ -235,7 +242,41 @@ async def _guard(request, call_next):
                 status_code=429,
                 headers={"Retry-After": str(retry)},
             )
-    return await call_next(request)
+        if (
+            not EPHEMERAL
+            and _database is not None
+            and principal is not None
+            and principal.get("id") != "api-token"
+            and request.method == "POST"
+            and path in QUOTA_PATHS
+            and settings.user_daily_quota > 0
+        ):
+            decision = consume_daily_quota(
+                _database, principal["id"], settings.user_daily_quota
+            )
+            if not decision["allowed"]:
+                headers = {
+                    "Retry-After": str(decision["retry_after_s"]),
+                    "X-Quota-Limit": str(decision["limit"]),
+                    "X-Quota-Used": str(decision["used"]),
+                    "X-Quota-Remaining": "0",
+                }
+                return JSONResponse(
+                    {
+                        "detail": "今日请求额度已用完，请明天再试或联系管理员",
+                        "quota": decision,
+                    },
+                    status_code=429,
+                    headers=headers,
+                )
+            request.state.quota = decision
+    response = await call_next(request)
+    quota = getattr(request.state, "quota", None)
+    if quota:
+        response.headers["X-Quota-Limit"] = str(quota["limit"])
+        response.headers["X-Quota-Used"] = str(quota["used"])
+        response.headers["X-Quota-Remaining"] = str(quota["remaining"])
+    return response
 
 
 @app.middleware("http")
@@ -445,6 +486,9 @@ def status() -> Dict[str, Any]:
         "chunk_size": settings.chunk_size,
         "chunk_overlap": settings.chunk_overlap,
         "rate_limit_per_min": LIMITER.per_minute,
+        "user_daily_quota": settings.user_daily_quota,
+        "login_max_failures": settings.login_max_failures,
+        "login_lock_seconds": settings.login_lock_seconds,
     }
 
 

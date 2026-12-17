@@ -1,5 +1,13 @@
 import { useEffect, useState } from "react";
-import { api, type AuditEntry, type Member, type SessionUser, type Workspace } from "../lib/api";
+import {
+  api,
+  type AuditEntry,
+  type Member,
+  type QuotaItem,
+  type QuotaSnapshot,
+  type SessionUser,
+  type Workspace,
+} from "../lib/api";
 
 type Props = {
   user: SessionUser;
@@ -33,6 +41,9 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [workspaceAccess, setWorkspaceAccess] = useState<Record<string, string[]>>({});
+  const [myQuota, setMyQuota] = useState<QuotaSnapshot | null>(null);
+  const [quotaItems, setQuotaItems] = useState<Record<string, QuotaItem>>({});
+  const [quotaLimit, setQuotaLimit] = useState(0);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState("member");
@@ -43,15 +54,20 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
 
   async function load() {
     try {
+      const me = await api.me();
+      setMyQuota(me.quota ?? null);
       if (isAdmin) {
-        const [m, a, w] = await Promise.all([
+        const [m, a, w, q] = await Promise.all([
           api.members(),
           api.audit(150),
           api.workspaces(),
+          api.quota(),
         ]);
         setMembers(m.items);
         setAudit(a.items);
         setWorkspaces(w.items);
+        setQuotaItems(Object.fromEntries(q.items.map((item) => [item.user_id, item])));
+        setQuotaLimit(q.limit);
         const entries = await Promise.all(
           w.items.map(async (ws) => {
             const access = await api.workspaceMembers(ws.id);
@@ -181,6 +197,15 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
 
           {tab === "成员" && (
             <div className="space-y-4">
+              {myQuota && (
+                <p className="rounded border border-slate-100 bg-slate-50 px-3 py-2 text-[11px] text-ink-500">
+                  今日问答额度：
+                  {myQuota.limit > 0
+                    ? `已用 ${myQuota.used} / ${myQuota.limit}，剩余 ${myQuota.remaining ?? 0}`
+                    : `已发起 ${myQuota.used} 次请求（未设上限）`}
+                  <span className="ml-2 text-[10px] text-ink-300">按自然日重置</span>
+                </p>
+              )}
               <section>
                 <h3 className="text-[11px] font-medium text-ink-600">我的密码</h3>
                 <div className="mt-2 flex gap-2">
@@ -239,24 +264,34 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
 
                   <section>
                     <h3 className="text-[11px] font-medium text-ink-600">成员列表</h3>
+                    <p className="mt-1 text-[10px] text-ink-400">
+                      今日用量为问答 / Agent / 团队任务等生成入口的请求次数，按自然日重置（环境变量 RAG_USER_DAILY_QUOTA）。
+                    </p>
                     <ul className="mt-2 divide-y divide-slate-100">
-                      {members.map((member) => (
-                        <li key={member.id} className="flex items-center gap-2 py-2">
-                          <span className="min-w-0 flex-1 truncate text-[12px] text-ink-700">
-                            {member.email}
-                          </span>
-                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-ink-500">
-                            {member.role === "admin" ? "管理员" : "成员"}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => void removeMember(member.id)}
-                            className="text-[10px] text-ink-300 hover:text-red-500"
-                          >
-                            删除
-                          </button>
-                        </li>
-                      ))}
+                      {members.map((member) => {
+                        const quota = quotaItems[member.id];
+                        return (
+                          <li key={member.id} className="flex items-center gap-2 py-2">
+                            <span className="min-w-0 flex-1 truncate text-[12px] text-ink-700">
+                              {member.email}
+                            </span>
+                            <span className="rounded bg-slate-50 px-1.5 py-0.5 text-[10px] text-ink-400">
+                              今日 {quota?.used ?? 0}
+                              {quotaLimit > 0 ? `/${quotaLimit}` : ""}
+                            </span>
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-ink-500">
+                              {member.role === "admin" ? "管理员" : "成员"}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void removeMember(member.id)}
+                              className="text-[10px] text-ink-300 hover:text-red-500"
+                            >
+                              删除
+                            </button>
+                          </li>
+                        );
+                      })}
                     </ul>
                   </section>
 

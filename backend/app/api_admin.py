@@ -19,8 +19,11 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import auth as auth_mod
+from . import quota as quota_mod
+from .config import settings
 from .db import Database
 from .ingest import UnsupportedFile, parse_upload
+from .limits import LOGIN_GUARD
 from .persistent import StoreRegistry
 from .workspaces import (
     Workspace,
@@ -105,10 +108,20 @@ class LoginRequest(BaseModel):
 @router.post("/login")
 def login(req: LoginRequest, response: Response) -> Dict[str, Any]:
     st = state()
+    email_key = req.email.strip().lower()
+    retry = LOGIN_GUARD.retry_after(email_key)
+    if retry:
+        raise HTTPException(
+            429,
+            "登录尝试次数过多，请稍后再试",
+            headers={"Retry-After": str(retry)},
+        )
     user = auth_mod.authenticate(st.db, req.email, req.password)
     if user is None:
+        LOGIN_GUARD.record_failure(email_key)
         st.db.audit(None, "auth.login_failed", req.email)
         raise HTTPException(401, "邮箱或密码不正确")
+    LOGIN_GUARD.reset(email_key)
     token = auth_mod.create_session(st.db, user.id)
     response.set_cookie(
         COOKIE_NAME,
@@ -138,7 +151,25 @@ def logout(
 
 @router.get("/me")
 def me(user: auth_mod.User = Depends(current_user)) -> Dict[str, Any]:
-    return {"id": user.id, "email": user.email, "role": user.role}
+    st = state()
+    quota = quota_mod.snapshot(st.db, user.id, settings.user_daily_quota)
+    return {
+        "id": user.id,
+        "email": user.email,
+        "role": user.role,
+        "quota": {
+            "day": quota["day"],
+            "limit": quota["limit"],
+            "used": quota["used"],
+            "remaining": quota["remaining"],
+        },
+    }
+
+
+@router.get("/quota")
+def quota_usage(user: auth_mod.User = Depends(require_admin)) -> Dict[str, Any]:
+    st = state()
+    return quota_mod.snapshot_all(st.db, settings.user_daily_quota)
 
 
 # ------------------------------------------------------------- workspaces

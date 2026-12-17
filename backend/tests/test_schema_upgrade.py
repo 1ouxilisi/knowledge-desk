@@ -58,6 +58,7 @@ def test_fresh_database_has_every_declared_column(tmp_path):
         "chunks": {"id", "workspace_id", "doc_id", "idx", "text"},
         "users": {"id", "email", "password_hash", "role", "created_at", "last_login_at"},
         "sessions": {"token", "user_id", "created_at", "expires_at"},
+        "user_daily_usage": {"user_id", "day", "requests", "updated_at"},
         "workspace_members": {"workspace_id", "user_id", "created_at"},
         "settings": {"key", "value"},
         "agent_tasks": {
@@ -111,4 +112,19 @@ def test_workspace_membership_migration_preserves_existing_member_access(tmp_pat
     # A workspace created after the upgrade is not implicitly granted.
     fresh = create_workspace(upgraded, "升级后新库")
     assert user_can_access_workspace(upgraded, member.id, "member", fresh.id) is False
+    assert upgraded.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION
+
+
+def test_daily_usage_table_is_added_when_upgrading_from_v11(tmp_path):
+    path = tmp_path / "quota-upgrade.db"
+    db = Database(path)
+    conn = sqlite3.connect(path)
+    conn.execute("DROP TABLE user_daily_usage")
+    conn.execute("PRAGMA user_version=11")
+    conn.commit()
+    conn.close()
+
+    upgraded = Database(path)
+    columns = {row[1] for row in upgraded.query("PRAGMA table_info(user_daily_usage)")}
+    assert columns == {"user_id", "day", "requests", "updated_at"}
     assert upgraded.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION
