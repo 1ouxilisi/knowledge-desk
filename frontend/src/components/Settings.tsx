@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type AuditEntry, type Member, type SessionUser } from "../lib/api";
+import { api, type AuditEntry, type Member, type SessionUser, type Workspace } from "../lib/api";
 
 type Props = {
   user: SessionUser;
@@ -16,6 +16,8 @@ const ACTION_LABEL: Record<string, string> = {
   "workspace.create": "新建知识库",
   "workspace.update": "修改知识库",
   "workspace.delete": "删除知识库",
+  "workspace.member_add": "授权知识库",
+  "workspace.member_remove": "撤销知识库授权",
   "user.create": "新建成员",
   "user.delete": "删除成员",
   "user.password_reset": "重置密码",
@@ -29,6 +31,8 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
   const [tab, setTab] = useState<(typeof TABS)[number]>("成员");
   const [members, setMembers] = useState<Member[]>([]);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [workspaceAccess, setWorkspaceAccess] = useState<Record<string, string[]>>({});
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState("member");
@@ -40,9 +44,21 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
   async function load() {
     try {
       if (isAdmin) {
-        const [m, a] = await Promise.all([api.members(), api.audit(150)]);
+        const [m, a, w] = await Promise.all([
+          api.members(),
+          api.audit(150),
+          api.workspaces(),
+        ]);
         setMembers(m.items);
         setAudit(a.items);
+        setWorkspaces(w.items);
+        const entries = await Promise.all(
+          w.items.map(async (ws) => {
+            const access = await api.workspaceMembers(ws.id);
+            return [ws.id, access.items.map((item) => item.user_id)] as const;
+          })
+        );
+        setWorkspaceAccess(Object.fromEntries(entries));
       }
     } catch (error) {
       setNote({ kind: "err", text: (error as Error).message });
@@ -74,6 +90,20 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
     if (!window.confirm("删除该成员？其会话会立即失效。")) return;
     try {
       await api.removeMember(id);
+      await load();
+    } catch (error) {
+      setNote({ kind: "err", text: (error as Error).message });
+    }
+  }
+
+  async function toggleWorkspaceAccess(wsId: string, userId: string, enabled: boolean) {
+    try {
+      if (enabled) {
+        await api.addWorkspaceMember(wsId, userId);
+      } else {
+        await api.removeWorkspaceMember(wsId, userId);
+      }
+      setNote({ kind: "ok", text: enabled ? "已授予知识库访问权限" : "已撤销知识库访问权限" });
       await load();
     } catch (error) {
       setNote({ kind: "err", text: (error as Error).message });
@@ -228,6 +258,45 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
                         </li>
                       ))}
                     </ul>
+                  </section>
+
+                  <section>
+                    <h3 className="text-[11px] font-medium text-ink-600">知识库访问权限</h3>
+                    <p className="mt-1 text-[10px] leading-relaxed text-ink-400">
+                      普通成员只能访问被勾选的知识库；管理员默认可访问全部。
+                    </p>
+                    <div className="mt-2 space-y-2">
+                      {workspaces.map((ws) => {
+                        const candidates = members.filter((member) => member.role !== "admin");
+                        const granted = workspaceAccess[ws.id] ?? [];
+                        return (
+                          <div key={ws.id} className="rounded-lg border border-slate-100 bg-slate-50/60 px-3 py-2">
+                            <p className="text-[11px] font-medium text-ink-700">{ws.name}</p>
+                            {candidates.length === 0 ? (
+                              <p className="mt-1 text-[10px] text-ink-300">暂无普通成员</p>
+                            ) : (
+                              <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
+                                {candidates.map((member) => (
+                                  <label key={member.id} className="flex items-center gap-1 text-[11px] text-ink-600">
+                                    <input
+                                      type="checkbox"
+                                      checked={granted.includes(member.id)}
+                                      onChange={(event) =>
+                                        void toggleWorkspaceAccess(ws.id, member.id, event.target.checked)
+                                      }
+                                    />
+                                    {member.email}
+                                  </label>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                      {workspaces.length === 0 && (
+                        <p className="text-[10px] text-ink-300">暂无知识库</p>
+                      )}
+                    </div>
                   </section>
                 </>
               )}

@@ -66,6 +66,61 @@ def list_workspaces(db: Database) -> list[Workspace]:
     return result
 
 
+def list_workspaces_for_user(db: Database, user_id: str, role: str) -> list[Workspace]:
+    """Global admins see every workspace; members only explicitly granted ones."""
+    if role == "admin":
+        return list_workspaces(db)
+    rows = db.query(
+        "SELECT w.*, (SELECT COUNT(*) FROM documents d WHERE d.workspace_id=w.id) AS docs "
+        "FROM workspaces w JOIN workspace_members m ON m.workspace_id=w.id "
+        "WHERE m.user_id=? ORDER BY w.created_at",
+        (user_id,),
+    )
+    return [_row_to_workspace(row) for row in rows]
+
+
+def user_can_access_workspace(
+    db: Database, user_id: str, role: str, ws_id: str
+) -> bool:
+    if role == "admin":
+        return True
+    row = db.query_one(
+        "SELECT 1 FROM workspace_members WHERE workspace_id=? AND user_id=?",
+        (ws_id, user_id),
+    )
+    return row is not None
+
+
+def add_workspace_member(db: Database, ws_id: str, user_id: str) -> bool:
+    cur = db.execute(
+        "INSERT OR IGNORE INTO workspace_members(workspace_id, user_id, created_at) "
+        "VALUES (?,?,?)",
+        (ws_id, user_id, time.time()),
+    )
+    return (cur.rowcount or 0) > 0
+
+
+def remove_workspace_member(db: Database, ws_id: str, user_id: str) -> bool:
+    cur = db.execute(
+        "DELETE FROM workspace_members WHERE workspace_id=? AND user_id=?",
+        (ws_id, user_id),
+    )
+    return (cur.rowcount or 0) > 0
+
+
+def list_workspace_members(db: Database, ws_id: str) -> list[dict]:
+    rows = db.query(
+        "SELECT m.user_id, u.email, m.created_at FROM workspace_members m "
+        "JOIN users u ON u.id = m.user_id WHERE m.workspace_id=? "
+        "ORDER BY u.email",
+        (ws_id,),
+    )
+    return [
+        {"user_id": row["user_id"], "email": row["email"], "created_at": row["created_at"]}
+        for row in rows
+    ]
+
+
 def get_workspace(db: Database, ws_id: str) -> Workspace | None:
     row = db.query_one("SELECT * FROM workspaces WHERE id=?", (ws_id,))
     return _row_to_workspace(row) if row else None

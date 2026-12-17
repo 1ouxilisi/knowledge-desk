@@ -20,10 +20,11 @@ import os
 import re
 import sqlite3
 import threading
+import time
 from pathlib import Path
 from typing import Optional
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 # A column definition that can be appended to an existing table. Every column
 # in _SCHEMA is written in exactly this shape (name, type, optional default),
@@ -111,6 +112,14 @@ CREATE TABLE IF NOT EXISTS sessions (
     expires_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+
+CREATE TABLE IF NOT EXISTS workspace_members (
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at   REAL NOT NULL,
+    PRIMARY KEY (workspace_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_workspace_members_user ON workspace_members(user_id);
 
 CREATE TABLE IF NOT EXISTS audit_log (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -214,13 +223,23 @@ class Database:
     def _init_schema(self) -> None:
         conn = self.connect()
         with conn:
+            current = conn.execute("PRAGMA user_version").fetchone()[0]
             conn.executescript(_SCHEMA)
             self._add_missing_columns(conn)
             conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_tasks_request "
                 "ON agent_tasks(workspace_id, request_id) WHERE request_id != ''"
             )
-            current = conn.execute("PRAGMA user_version").fetchone()[0]
+            if current < 11:
+                # v11 introduces per-workspace membership. Existing deployments
+                # already let members see every workspace, so preserve that on
+                # upgrade; new grants after this point are explicit.
+                conn.execute(
+                    "INSERT OR IGNORE INTO workspace_members(workspace_id, user_id, created_at) "
+                    "SELECT w.id, u.id, ? FROM workspaces w CROSS JOIN users u "
+                    "WHERE u.role != 'admin'",
+                    (time.time(),),
+                )
             if current < SCHEMA_VERSION:
                 conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 

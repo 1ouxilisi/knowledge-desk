@@ -51,7 +51,7 @@ from .agent.task_report import (
     render_task_report,
     render_tasks_csv,
 )
-from .auth import ensure_bootstrap_admin
+from .auth import ensure_bootstrap_admin, resolve_session
 from .config import settings
 from .db import Database, default_db_path
 from .ingest import UnsupportedFile, parse_upload
@@ -63,7 +63,7 @@ from .rag.llm import build_provider
 from .rerank import cross_score, rerank as rerank_candidates
 from .seed import load_seed_pieces
 from .store import KnowledgeStore
-from .workspaces import default_workspace
+from .workspaces import default_workspace, user_can_access_workspace
 
 BASE_DIR = Path(__file__).resolve().parent          # backend/app
 BACKEND_DIR = BASE_DIR.parent                        # backend
@@ -154,11 +154,59 @@ app.add_middleware(
 )
 
 
+def _request_principal(request: Request) -> Optional[Dict[str, str]]:
+    """Resolve the caller: demo/admin API token, session cookie or bearer session."""
+    if EPHEMERAL or _database is None:
+        return {"id": "demo", "role": "admin", "email": "demo@local"}
+    env_token = token_from_env()
+    supplied = request.headers.get("authorization", "")
+    if env_token and (
+        supplied == f"Bearer {env_token}"
+        or request.headers.get("x-api-token", "") == env_token
+    ):
+        return {"id": "api-token", "role": "admin", "email": "api-token"}
+    token = request.cookies.get("kd_session", "")
+    if not token and supplied.lower().startswith("bearer "):
+        token = supplied[7:].strip()
+    if not token:
+        return None
+    user = resolve_session(_database, token)
+    if user is None:
+        return None
+    return {"id": user.id, "role": user.role, "email": user.email}
+
+
+def _ensure_workspace(request: Request, workspace_id: str) -> None:
+    if EPHEMERAL or _database is None:
+        return
+    principal = getattr(request.state, "principal", None)
+    if not principal:
+        raise HTTPException(401, "unauthorized")
+    if principal.get("role") == "admin":
+        return
+    if not user_can_access_workspace(
+        _database, principal["id"], principal["role"], workspace_id
+    ):
+        raise HTTPException(403, "无权访问该知识库")
+
+
+def _ensure_admin(request: Request) -> None:
+    if EPHEMERAL or _database is None:
+        return
+    principal = getattr(request.state, "principal", None)
+    if not principal:
+        raise HTTPException(401, "unauthorized")
+    if principal.get("role") != "admin":
+        raise HTTPException(403, "需要管理员权限")
+
+
 @app.middleware("http")
 async def _guard(request, call_next):
     """Optional bearer token, then a per-IP sliding window on /api/*.
 
     /api/health stays open: the platform's own probe must never be rate limited.
+    In product mode every non-admin data API also requires a valid login; demo
+    mode (RAG_EPHEMERAL=1) stays open by design.
     """
     path = request.url.path
     if path.startswith("/api/") and path != "/api/health":
@@ -167,6 +215,15 @@ async def _guard(request, call_next):
             supplied = request.headers.get("authorization", "")
             if supplied != f"Bearer {token}" and request.headers.get("x-api-token", "") != token:
                 return JSONResponse({"detail": "unauthorized"}, status_code=401)
+        principal = _request_principal(request)
+        request.state.principal = principal
+        if (
+            not EPHEMERAL
+            and _database is not None
+            and not path.startswith("/api/admin/")
+            and principal is None
+        ):
+            return JSONResponse({"detail": "unauthorized"}, status_code=401)
         client = client_key(
             request.client.host if request.client else "-",
             request.headers.get("x-forwarded-for", ""),
@@ -392,7 +449,8 @@ def status() -> Dict[str, Any]:
 
 
 @app.get("/api/documents")
-def list_documents() -> Dict[str, Any]:
+def list_documents(request: Request) -> Dict[str, Any]:
+    _ensure_workspace(request, _default_workspace_id)
     return {
         "items": [
             {
@@ -409,7 +467,8 @@ def list_documents() -> Dict[str, Any]:
 
 
 @app.post("/api/documents")
-async def upload_document(file: UploadFile = File(...)) -> Dict[str, Any]:
+async def upload_document(request: Request, file: UploadFile = File(...)) -> Dict[str, Any]:
+    _ensure_admin(request)
     raw = await file.read()
     if not raw:
         raise HTTPException(400, "empty file")
@@ -435,7 +494,8 @@ async def upload_document(file: UploadFile = File(...)) -> Dict[str, Any]:
 
 
 @app.delete("/api/documents/{doc_id}")
-def delete_document(doc_id: str) -> Dict[str, Any]:
+def delete_document(doc_id: str, request: Request) -> Dict[str, Any]:
+    _ensure_admin(request)
     if not store.remove_document(doc_id):
         raise HTTPException(404, "document not found")
     return {"deleted": doc_id}
@@ -443,6 +503,7 @@ def delete_document(doc_id: str) -> Dict[str, Any]:
 
 @app.post("/api/chat")
 async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
+    _ensure_workspace(request, req.workspace or _default_workspace_id)
     # Retrieval looks at the current question only. Folding the conversation
     # history into the query would let the previous topic outvote the new one —
     # the failure mode is a correct-looking answer to the wrong question.
@@ -591,12 +652,13 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
 
 
 @app.post("/api/team")
-def team(req: ChatRequest) -> Dict[str, Any]:
+def team(req: ChatRequest, request: Request) -> Dict[str, Any]:
     """Four fixed roles: retriever, analyst, writer, verifier — JSON, not SSE.
 
     Verification runs before release, so this endpoint cannot stream: a stream
     would hand the user an unverified sentence first and a correction later.
     """
+    _ensure_workspace(request, req.workspace or _default_workspace_id)
     started = time.perf_counter()
     run = agent_team.run_team(
         pick_store(req.workspace),
@@ -634,6 +696,7 @@ async def agent_chat(req: ChatRequest, request: Request) -> StreamingResponse:
         event: plan   {"planner": "llm"|"rule", "steps": [{tool, why, args}], "stopped": str}
         event: tool   {"index", "tool", "args", "ok", "summary", "elapsed_ms"}
     """
+    _ensure_workspace(request, req.workspace or _default_workspace_id)
     query = req.message.strip()
     generation_question = _compose_question(req.message, req.history)
 
@@ -803,22 +866,26 @@ def _compose_question(message: str, history: List[Dict[str, str]]) -> str:
 
 # ----------------------------------------------------------- agent tasks
 
-def _task_or_404(task_id: str) -> Dict[str, Any]:
+def _task_or_404(task_id: str, request: Optional[Request] = None) -> Dict[str, Any]:
     task = TASK_STORE.get(task_id)
     if task is None:
         raise HTTPException(404, "任务不存在")
+    if request is not None:
+        _ensure_workspace(request, task["workspace"])
     return task
 
 
 @app.post("/api/agent/tasks")
-def create_agent_task(req: ChatRequest) -> Dict[str, Any]:
+def create_agent_task(req: ChatRequest, request: Request) -> Dict[str, Any]:
     """Create a durable task and run until completion or an approval gate."""
+    workspace_id = req.workspace or _default_workspace_id
+    _ensure_workspace(request, workspace_id)
     kb = pick_store(req.workspace)
     try:
         task = AGENT_TASKS.create(
             kb,
             req.message.strip(),
-            workspace_id=req.workspace or _default_workspace_id,
+            workspace_id=workspace_id,
             generation_question=_compose_question(req.message, req.history),
             request_id=req.request_id or "",
         )
@@ -829,6 +896,7 @@ def create_agent_task(req: ChatRequest) -> Dict[str, Any]:
 
 @app.get("/api/agent/tasks")
 def list_agent_tasks(
+    request: Request,
     workspace: Optional[str] = None,
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0, le=10000),
@@ -839,6 +907,7 @@ def list_agent_tasks(
 ) -> Dict[str, Any]:
     """Recent durable tasks, newest first; supports filters and offset paging."""
     workspace_id = workspace or _default_workspace_id
+    _ensure_workspace(request, workspace_id)
     return {
         "items": TASK_STORE.list_tasks(
             workspace_id,
@@ -856,12 +925,14 @@ def list_agent_tasks(
 
 @app.post("/api/agent/tasks/cleanup")
 def cleanup_agent_tasks(
+    request: Request,
     workspace: Optional[str] = None,
     status: Optional[Literal["completed", "cancelled", "failed"]] = None,
     q: Optional[str] = Query(default=None, max_length=100),
 ) -> Dict[str, Any]:
     """Delete finished tasks in the current workspace/filter; notes stay."""
     workspace_id = workspace or _default_workspace_id
+    _ensure_workspace(request, workspace_id)
     try:
         deleted = TASK_STORE.delete_finished(
             workspace_id, status=status or "", query=q or ""
@@ -873,6 +944,7 @@ def cleanup_agent_tasks(
 
 @app.get("/api/agent/tasks/export.csv")
 def export_agent_tasks_csv(
+    request: Request,
     workspace: Optional[str] = None,
     status: Optional[Literal[
         "running", "awaiting_approval", "completed", "cancelled", "failed"
@@ -881,6 +953,7 @@ def export_agent_tasks_csv(
 ) -> Response:
     """Download the currently filtered task history as UTF-8 CSV with BOM."""
     workspace_id = workspace or _default_workspace_id
+    _ensure_workspace(request, workspace_id)
     limit = 5000
     items = TASK_STORE.list_tasks(
         workspace_id, limit, status=status or "", query=q or "", offset=0
@@ -900,16 +973,18 @@ def export_agent_tasks_csv(
 
 
 @app.get("/api/agent/audit/overview")
-def agent_audit_overview(workspace: Optional[str] = None) -> Dict[str, Any]:
+def agent_audit_overview(request: Request, workspace: Optional[str] = None) -> Dict[str, Any]:
     """Workspace-wide task audit health: hash chain + optional HMAC anchors."""
     workspace_id = workspace or _default_workspace_id
+    _ensure_workspace(request, workspace_id)
     return TASK_STORE.audit_overview(workspace_id)
 
 
 @app.get("/api/agent/audit/overview/report")
-def export_agent_audit_overview_report(workspace: Optional[str] = None) -> Response:
+def export_agent_audit_overview_report(request: Request, workspace: Optional[str] = None) -> Response:
     """Download the workspace audit health check as a Markdown record."""
     workspace_id = workspace or _default_workspace_id
+    _ensure_workspace(request, workspace_id)
     overview = TASK_STORE.audit_overview(workspace_id)
     return Response(
         content=render_audit_overview_report(overview),
@@ -923,16 +998,16 @@ def export_agent_audit_overview_report(workspace: Optional[str] = None) -> Respo
 
 
 @app.get("/api/agent/tasks/{task_id}/audit/verify")
-def verify_agent_task_audit(task_id: str) -> Dict[str, Any]:
+def verify_agent_task_audit(task_id: str, request: Request) -> Dict[str, Any]:
     """Verify the tamper-evident hash chain of a task's audit events."""
-    _task_or_404(task_id)
+    _task_or_404(task_id, request)
     return TASK_STORE.verify_events(task_id)
 
 
 @app.get("/api/agent/tasks/{task_id}/report")
-def export_agent_task_report(task_id: str) -> Response:
+def export_agent_task_report(task_id: str, request: Request) -> Response:
     """Download a Markdown audit report with steps, approvals, evidence and events."""
-    task = _task_or_404(task_id)
+    task = _task_or_404(task_id, request)
     return Response(
         content=render_task_report(task),
         media_type="text/markdown; charset=utf-8",
@@ -945,14 +1020,14 @@ def export_agent_task_report(task_id: str) -> Response:
 
 
 @app.get("/api/agent/tasks/{task_id}")
-def get_agent_task(task_id: str) -> Dict[str, Any]:
-    return _task_or_404(task_id)
+def get_agent_task(task_id: str, request: Request) -> Dict[str, Any]:
+    return _task_or_404(task_id, request)
 
 
 @app.post("/api/agent/tasks/{task_id}/approve")
-def approve_agent_task(task_id: str, req: TaskApprovalRequest) -> Dict[str, Any]:
+def approve_agent_task(task_id: str, req: TaskApprovalRequest, request: Request) -> Dict[str, Any]:
     """Approve or reject the pending write operation, then resume the task."""
-    kb = pick_store(_task_or_404(task_id)["workspace"])
+    kb = pick_store(_task_or_404(task_id, request)["workspace"])
     try:
         return AGENT_TASKS.approve(
             task_id, kb, approved=req.approved,
@@ -967,9 +1042,9 @@ def approve_agent_task(task_id: str, req: TaskApprovalRequest) -> Dict[str, Any]
 
 
 @app.post("/api/agent/tasks/{task_id}/resume")
-def resume_agent_task(task_id: str) -> Dict[str, Any]:
+def resume_agent_task(task_id: str, request: Request) -> Dict[str, Any]:
     """Recover a task left running by a crash; completed steps are not re-run."""
-    kb = pick_store(_task_or_404(task_id)["workspace"])
+    kb = pick_store(_task_or_404(task_id, request)["workspace"])
     try:
         return AGENT_TASKS.resume(task_id, kb)
     except TaskNotFound as exc:
@@ -981,9 +1056,9 @@ def resume_agent_task(task_id: str) -> Dict[str, Any]:
 
 
 @app.post("/api/agent/tasks/{task_id}/retry")
-def retry_agent_task(task_id: str) -> Dict[str, Any]:
+def retry_agent_task(task_id: str, request: Request) -> Dict[str, Any]:
     """Reset failed steps of a failed task and run it again."""
-    kb = pick_store(_task_or_404(task_id)["workspace"])
+    kb = pick_store(_task_or_404(task_id, request)["workspace"])
     try:
         return AGENT_TASKS.retry(task_id, kb)
     except TaskNotFound as exc:
@@ -995,8 +1070,9 @@ def retry_agent_task(task_id: str) -> Dict[str, Any]:
 
 
 @app.delete("/api/agent/tasks/{task_id}")
-def delete_agent_task(task_id: str) -> Dict[str, Any]:
+def delete_agent_task(task_id: str, request: Request) -> Dict[str, Any]:
     """Delete a finished task; notes created by it remain."""
+    _task_or_404(task_id, request)
     try:
         return AGENT_TASKS.delete(task_id)
     except TaskNotFound as exc:
@@ -1006,9 +1082,9 @@ def delete_agent_task(task_id: str) -> Dict[str, Any]:
 
 
 @app.post("/api/agent/tasks/{task_id}/rerun")
-def rerun_agent_task(task_id: str) -> Dict[str, Any]:
+def rerun_agent_task(task_id: str, request: Request) -> Dict[str, Any]:
     """Create a fresh task with the same question and a lineage link to the source."""
-    kb = pick_store(_task_or_404(task_id)["workspace"])
+    kb = pick_store(_task_or_404(task_id, request)["workspace"])
     try:
         return AGENT_TASKS.rerun(task_id, kb)
     except TaskNotFound as exc:
@@ -1020,7 +1096,8 @@ def rerun_agent_task(task_id: str) -> Dict[str, Any]:
 
 
 @app.post("/api/agent/tasks/{task_id}/cancel")
-def cancel_agent_task(task_id: str) -> Dict[str, Any]:
+def cancel_agent_task(task_id: str, request: Request) -> Dict[str, Any]:
+    _task_or_404(task_id, request)
     try:
         return AGENT_TASKS.cancel(task_id)
     except TaskNotFound as exc:
@@ -1031,6 +1108,7 @@ def cancel_agent_task(task_id: str) -> Dict[str, Any]:
 
 @app.get("/api/agent/notes")
 def list_agent_notes(
+    request: Request,
     workspace: Optional[str] = None,
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0, le=10000),
@@ -1038,6 +1116,7 @@ def list_agent_notes(
 ) -> Dict[str, Any]:
     """Saved notes for one workspace, newest first, with search and paging."""
     workspace_id = workspace or _default_workspace_id
+    _ensure_workspace(request, workspace_id)
     return {
         "items": TASK_STORE.list_notes(
             workspace_id, limit=limit, offset=offset, query=q or ""
@@ -1050,11 +1129,13 @@ def list_agent_notes(
 
 @app.get("/api/agent/notes/export.csv")
 def export_agent_notes_csv(
+    request: Request,
     workspace: Optional[str] = None,
     q: Optional[str] = Query(default=None, max_length=100),
 ) -> Response:
     """Download the currently filtered saved notes as UTF-8 CSV with BOM."""
     workspace_id = workspace or _default_workspace_id
+    _ensure_workspace(request, workspace_id)
     limit = 5000
     items = TASK_STORE.list_notes(
         workspace_id, limit=limit, offset=0, query=q or ""
@@ -1077,9 +1158,11 @@ def export_agent_notes_csv(
 def update_agent_note(
     note_id: str,
     req: NoteUpdateRequest,
+    request: Request,
     workspace: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Edit a saved note in place; the originating task and audit remain intact."""
+    _ensure_workspace(request, workspace or _default_workspace_id)
     content = req.content.strip()
     if not content:
         raise HTTPException(422, "笔记内容不能为空")
@@ -1092,8 +1175,9 @@ def update_agent_note(
 
 
 @app.delete("/api/agent/notes/{note_id}")
-def delete_agent_note(note_id: str, workspace: Optional[str] = None) -> Dict[str, Any]:
+def delete_agent_note(note_id: str, request: Request, workspace: Optional[str] = None) -> Dict[str, Any]:
     """Remove one saved note without touching the task or its audit trail."""
+    _ensure_workspace(request, workspace or _default_workspace_id)
     if not TASK_STORE.delete_note(note_id, workspace or _default_workspace_id):
         raise HTTPException(404, "笔记不存在")
     return {"deleted": note_id}

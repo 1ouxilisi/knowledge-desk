@@ -269,3 +269,58 @@ def test_upload_same_name_replaces_old(client) -> None:
     assert any("八点半" in chunk.text for chunk, _ in store.search("八点半", top_k=5))
     # 旧版本必须真的删掉，否则问「几点上班」可能命中改之前的条款。
     assert not any("九点整" in chunk.text for chunk, _ in store.search("九点整", top_k=5))
+
+def test_member_only_sees_granted_workspaces(client) -> None:
+    login(client)
+    ws_a = client.post("/api/admin/workspaces", json={"name": "研发库"}).json()["id"]
+    ws_b = client.post("/api/admin/workspaces", json={"name": "财务库"}).json()["id"]
+    users = client.get("/api/admin/users").json()["items"]
+    staff_id = next(u["id"] for u in users if u["email"] == "staff@example.com")
+    admin_id = next(u["id"] for u in users if u["email"] == "boss@example.com")
+
+    client.cookies.clear()
+    login(client, "staff@example.com", "member-pass-1")
+    assert client.get("/api/admin/workspaces").json()["items"] == []
+    assert client.get(f"/api/admin/workspaces/{ws_a}/documents").status_code == 403
+
+    client.cookies.clear()
+    login(client)
+    granted = client.post(f"/api/admin/workspaces/{ws_a}/members", json={"user_id": staff_id})
+    assert granted.status_code == 200 and granted.json()["added"] is True
+    again = client.post(f"/api/admin/workspaces/{ws_a}/members", json={"user_id": staff_id})
+    assert again.status_code == 200 and again.json()["added"] is False
+    assert client.post(
+        f"/api/admin/workspaces/{ws_a}/members", json={"user_id": admin_id}
+    ).status_code == 400
+    assert client.post(
+        f"/api/admin/workspaces/{ws_a}/members", json={"user_id": "missing"}
+    ).status_code == 404
+    assert client.post(
+        "/api/admin/workspaces/missing/members", json={"user_id": staff_id}
+    ).status_code == 404
+    members = client.get(f"/api/admin/workspaces/{ws_a}/members").json()["items"]
+    assert [m["user_id"] for m in members] == [staff_id]
+    assert members[0]["email"] == "staff@example.com"
+
+    client.cookies.clear()
+    login(client, "staff@example.com", "member-pass-1")
+    visible = client.get("/api/admin/workspaces").json()["items"]
+    assert [item["id"] for item in visible] == [ws_a]
+    assert client.get(f"/api/admin/workspaces/{ws_a}/documents").status_code == 200
+    assert client.get(f"/api/admin/workspaces/{ws_b}/documents").status_code == 403
+    upload = client.post(
+        f"/api/admin/workspaces/{ws_a}/documents",
+        files={"file": ("越权.md", "成员虽然能看这个库，但仍然不能上传文档。".encode(), "text/markdown")},
+    )
+    assert upload.status_code == 403
+
+    client.cookies.clear()
+    login(client)
+    removed = client.delete(f"/api/admin/workspaces/{ws_a}/members/{staff_id}")
+    assert removed.status_code == 200 and removed.json()["removed"] is True
+    assert client.get(f"/api/admin/workspaces/{ws_a}/members").json()["items"] == []
+
+    client.cookies.clear()
+    login(client, "staff@example.com", "member-pass-1")
+    assert client.get("/api/admin/workspaces").json()["items"] == []
+    assert client.get(f"/api/admin/workspaces/{ws_a}/documents").status_code == 403

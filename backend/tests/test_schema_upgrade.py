@@ -58,6 +58,7 @@ def test_fresh_database_has_every_declared_column(tmp_path):
         "chunks": {"id", "workspace_id", "doc_id", "idx", "text"},
         "users": {"id", "email", "password_hash", "role", "created_at", "last_login_at"},
         "sessions": {"token", "user_id", "created_at", "expires_at"},
+        "workspace_members": {"workspace_id", "user_id", "created_at"},
         "settings": {"key", "value"},
         "agent_tasks": {
             "id", "workspace_id", "request_id", "rerun_of", "question", "generation_question",
@@ -89,3 +90,25 @@ def test_upgrade_is_idempotent(tmp_path):
     db = Database(path)
     columns = [row[1] for row in db.query("PRAGMA table_info(documents)")]
     assert len(columns) == len(set(columns)), "列不应重复添加"
+
+def test_workspace_membership_migration_preserves_existing_member_access(tmp_path):
+    from app.auth import create_user
+    from app.workspaces import create_workspace, user_can_access_workspace
+
+    path = tmp_path / "acl-upgrade.db"
+    db = Database(path)
+    member = create_user(db, "old-member@example.com", "member-pass-1", "member")
+    admin = create_user(db, "old-admin@example.com", "admin-pass-1", "admin")
+    ws = create_workspace(db, "旧成员可见库")
+    # Simulate a pre-v11 database: no membership rows yet, schema version 10.
+    db.execute("DELETE FROM workspace_members")
+    db.execute("PRAGMA user_version=10")
+
+    upgraded = Database(path)
+    assert user_can_access_workspace(upgraded, member.id, "member", ws.id) is True
+    assert user_can_access_workspace(upgraded, admin.id, "admin", ws.id) is True
+
+    # A workspace created after the upgrade is not implicitly granted.
+    fresh = create_workspace(upgraded, "升级后新库")
+    assert user_can_access_workspace(upgraded, member.id, "member", fresh.id) is False
+    assert upgraded.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION

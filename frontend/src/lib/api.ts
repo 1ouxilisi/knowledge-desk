@@ -16,6 +16,8 @@ export type Workspace = {
 
 export type Member = { id: string; email: string; role: string; created_at: number };
 
+export type WorkspaceMember = { user_id: string; email: string; created_at: number };
+
 export type AuditEntry = { at: number; user_id?: string; action: string; target: string; detail: string };
 
 export class ApiError extends Error {
@@ -71,6 +73,18 @@ export const api = {
     }),
   deleteWorkspace: (id: string) =>
     request<{ deleted: string }>(`/api/admin/workspaces/${id}`, { method: "DELETE" }),
+
+  workspaceMembers: (wsId: string) =>
+    request<{ items: WorkspaceMember[] }>(`/api/admin/workspaces/${wsId}/members`),
+  addWorkspaceMember: (wsId: string, userId: string) =>
+    request<{ ok: boolean; added: boolean }>(`/api/admin/workspaces/${wsId}/members`, {
+      method: "POST",
+      body: JSON.stringify({ user_id: userId }),
+    }),
+  removeWorkspaceMember: (wsId: string, userId: string) =>
+    request<{ ok: boolean; removed: boolean }>(`/api/admin/workspaces/${wsId}/members/${userId}`, {
+      method: "DELETE",
+    }),
 
   documents: (wsId: string) =>
     request<{ items: Array<{ id: string; title: string; source: string; chars: number; chunk_count: number; created_at: number }> }>(

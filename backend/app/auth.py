@@ -101,6 +101,15 @@ def authenticate(db: Database, email: str, password: str) -> Optional[User]:
     return User(id=row["id"], email=row["email"], role=row["role"], created_at=row["created_at"])
 
 
+def get_user(db: Database, user_id: str) -> Optional[User]:
+    row = db.query_one("SELECT * FROM users WHERE id=?", (user_id,))
+    if row is None:
+        return None
+    return User(
+        id=row["id"], email=row["email"], role=row["role"], created_at=row["created_at"]
+    )
+
+
 def list_users(db: Database) -> list[User]:
     return [
         User(id=r["id"], email=r["email"], role=r["role"], created_at=r["created_at"])

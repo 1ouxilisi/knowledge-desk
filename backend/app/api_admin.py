@@ -24,11 +24,16 @@ from .ingest import UnsupportedFile, parse_upload
 from .persistent import StoreRegistry
 from .workspaces import (
     Workspace,
+    add_workspace_member,
     create_workspace,
     delete_workspace,
     get_workspace,
+    list_workspace_members,
     list_workspaces,
+    list_workspaces_for_user,
+    remove_workspace_member,
     rename_workspace,
+    user_can_access_workspace,
     workspace_stats,
 )
 
@@ -82,6 +87,14 @@ def require_admin(user: auth_mod.User = Depends(current_user)) -> auth_mod.User:
     if not user.is_admin:
         raise HTTPException(403, "需要管理员权限")
     return user
+
+
+def _require_workspace_access(user: auth_mod.User, ws_id: str) -> None:
+    st = state()
+    if get_workspace(st.db, ws_id) is None:
+        raise HTTPException(404, "知识库不存在")
+    if not user_can_access_workspace(st.db, user.id, user.role, ws_id):
+        raise HTTPException(403, "无权访问该知识库")
 
 
 class LoginRequest(BaseModel):
@@ -144,7 +157,7 @@ class WorkspaceUpdate(BaseModel):
 def get_workspaces(user: auth_mod.User = Depends(current_user)) -> Dict[str, Any]:
     st = state()
     items = []
-    for ws in list_workspaces(st.db):
+    for ws in list_workspaces_for_user(st.db, user.id, user.role):
         stats = workspace_stats(st.db, ws.id)
         items.append(
             {
@@ -156,6 +169,51 @@ def get_workspaces(user: auth_mod.User = Depends(current_user)) -> Dict[str, Any
             }
         )
     return {"items": items}
+
+
+class WorkspaceMemberAdd(BaseModel):
+    user_id: str = Field(min_length=1, max_length=64)
+
+
+@router.get("/workspaces/{ws_id}/members")
+def get_workspace_members(
+    ws_id: str, user: auth_mod.User = Depends(require_admin)
+) -> Dict[str, Any]:
+    st = state()
+    if get_workspace(st.db, ws_id) is None:
+        raise HTTPException(404, "知识库不存在")
+    return {"items": list_workspace_members(st.db, ws_id)}
+
+
+@router.post("/workspaces/{ws_id}/members")
+def post_workspace_member(
+    ws_id: str, req: WorkspaceMemberAdd, user: auth_mod.User = Depends(require_admin)
+) -> Dict[str, Any]:
+    st = state()
+    if get_workspace(st.db, ws_id) is None:
+        raise HTTPException(404, "知识库不存在")
+    target = auth_mod.get_user(st.db, req.user_id)
+    if target is None:
+        raise HTTPException(404, "用户不存在")
+    if target.is_admin:
+        raise HTTPException(400, "管理员默认拥有全部知识库访问权")
+    added = add_workspace_member(st.db, ws_id, target.id)
+    if added:
+        st.db.audit(user.id, "workspace.member_add", f"{ws_id}/{target.id}", target.email)
+    return {"ok": True, "workspace_id": ws_id, "user_id": target.id, "added": added}
+
+
+@router.delete("/workspaces/{ws_id}/members/{user_id}")
+def delete_workspace_member(
+    ws_id: str, user_id: str, user: auth_mod.User = Depends(require_admin)
+) -> Dict[str, Any]:
+    st = state()
+    if get_workspace(st.db, ws_id) is None:
+        raise HTTPException(404, "知识库不存在")
+    removed = remove_workspace_member(st.db, ws_id, user_id)
+    if removed:
+        st.db.audit(user.id, "workspace.member_remove", f"{ws_id}/{user_id}")
+    return {"ok": True, "removed": removed}
 
 
 @router.post("/workspaces")
@@ -197,6 +255,7 @@ def remove_workspace(ws_id: str, user: auth_mod.User = Depends(require_admin)) -
 @router.get("/workspaces/{ws_id}/documents")
 def list_docs(ws_id: str, user: auth_mod.User = Depends(current_user)) -> Dict[str, Any]:
     st = state()
+    _require_workspace_access(user, ws_id)
     rows = st.db.query(
         "SELECT id, title, source, chars, chunk_count, created_at FROM documents "
         "WHERE workspace_id=? ORDER BY created_at DESC",
