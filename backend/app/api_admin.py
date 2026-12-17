@@ -436,6 +436,30 @@ def list_docs(ws_id: str, user: auth_mod.User = Depends(current_user)) -> Dict[s
     return {"items": [dict(r) for r in rows]}
 
 
+def _ingest_upload(st: AdminState, ws_id: str, user: auth_mod.User, filename: str, raw: bytes) -> Dict[str, Any]:
+    if not raw:
+        raise HTTPException(400, "文件为空")
+    if len(raw) > st.max_upload_mb * 1024 * 1024:
+        raise HTTPException(413, f"文件超过 {st.max_upload_mb} MB")
+    try:
+        text = parse_upload(filename, raw)
+    except UnsupportedFile as exc:
+        raise HTTPException(415, str(exc)) from exc
+    if len(text.strip()) < 20:
+        raise HTTPException(422, "文档有效文字太少，无法建索引")
+
+    store = st.registry.get(ws_id)
+    title = Path(filename or "upload").stem
+    # 同名覆盖：客户改了制度重新上传，库里不该留两篇同名的，
+    # 否则问问题时可能命中改之前的旧条款。文档 §12 承诺的就是覆盖。
+    for old in [d for d in store.list_documents() if d.title == title]:
+        store.remove_document(old.id)
+        st.db.audit(user.id, "document.replace", f"{ws_id}/{old.id}", old.title)
+    doc = store.add_document(title, text, source=filename or "upload")
+    st.db.audit(user.id, "document.upload", f"{ws_id}/{doc.id}", filename or "")
+    return {"id": doc.id, "title": doc.title, "chars": doc.chars, "chunks": doc.chunk_count}
+
+
 @router.post("/workspaces/{ws_id}/documents")
 async def upload_doc(
     ws_id: str,
@@ -445,30 +469,40 @@ async def upload_doc(
     st = state()
     if get_workspace(st.db, ws_id) is None:
         raise HTTPException(404, "知识库不存在")
-
     raw = await file.read()
-    if not raw:
-        raise HTTPException(400, "文件为空")
-    if len(raw) > st.max_upload_mb * 1024 * 1024:
-        raise HTTPException(413, f"文件超过 {st.max_upload_mb} MB")
+    return _ingest_upload(st, ws_id, user, file.filename or "", raw)
 
-    try:
-        text = parse_upload(file.filename or "", raw)
-    except UnsupportedFile as exc:
-        raise HTTPException(415, str(exc)) from exc
-    if len(text.strip()) < 20:
-        raise HTTPException(422, "文档有效文字太少，无法建索引")
 
-    store = st.registry.get(ws_id)
-    title = Path(file.filename or "upload").stem
-    # 同名覆盖：客户改了制度重新上传，库里不该留两篇同名的，
-    # 否则问问题时可能命中改之前的旧条款。文档 §12 承诺的就是覆盖。
-    for old in [d for d in store.list_documents() if d.title == title]:
-        store.remove_document(old.id)
-        st.db.audit(user.id, "document.replace", f"{ws_id}/{old.id}", old.title)
-    doc = store.add_document(title, text, source=file.filename or "upload")
-    st.db.audit(user.id, "document.upload", f"{ws_id}/{doc.id}", file.filename or "")
-    return {"id": doc.id, "title": doc.title, "chars": doc.chars, "chunks": doc.chunk_count}
+@router.post("/workspaces/{ws_id}/documents/batch")
+async def upload_docs_batch(
+    ws_id: str,
+    files: List[UploadFile] = File(...),
+    user: auth_mod.User = Depends(require_admin),
+) -> Dict[str, Any]:
+    """Upload several files in one request; per-file results, partial success allowed."""
+    st = state()
+    if get_workspace(st.db, ws_id) is None:
+        raise HTTPException(404, "知识库不存在")
+    if not files:
+        raise HTTPException(400, "没有选择文件")
+    if len(files) > 20:
+        raise HTTPException(400, "单次最多上传 20 个文件")
+
+    items: List[Dict[str, Any]] = []
+    for upload in files:
+        filename = upload.filename or "upload"
+        try:
+            raw = await upload.read()
+            doc = _ingest_upload(st, ws_id, user, filename, raw)
+            items.append({"filename": filename, "ok": True, **doc})
+        except HTTPException as exc:
+            items.append({"filename": filename, "ok": False, "error": str(exc.detail)})
+        except Exception:
+            items.append({"filename": filename, "ok": False, "error": "处理失败，请检查文件格式"})
+    succeeded = sum(1 for item in items if item["ok"])
+    failed = len(items) - succeeded
+    st.db.audit(user.id, "document.upload_batch", ws_id, f"{succeeded} ok, {failed} failed")
+    return {"items": items, "succeeded": succeeded, "failed": failed, "total": len(items)}
 
 
 @router.delete("/documents/{doc_id}")

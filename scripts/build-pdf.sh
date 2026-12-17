@@ -16,7 +16,7 @@ text = "\n".join(page.extract_text() or "" for page in PdfReader("交付说明�
 required = [
     "并发实测",
     "自动对齐结构",
-    "184 项",
+    "186 项",
     "每日配额",
     "指代",
     "幂等重放",
@@ -27,6 +27,7 @@ required = [
     "API 令牌",
     "自动备份",
     "备份校验",
+    "批量上传",
     "首次登录时知识库是空的",
     "完全离线",
     "hf-mirror",

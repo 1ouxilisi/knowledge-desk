@@ -34,6 +34,23 @@ export type Workspace = {
   characters: number;
 };
 
+export type BatchUploadItem = {
+  filename: string;
+  ok: boolean;
+  id?: string;
+  title?: string;
+  chars?: number;
+  chunks?: number;
+  error?: string;
+};
+
+export type BatchUploadResult = {
+  items: BatchUploadItem[];
+  succeeded: number;
+  failed: number;
+  total: number;
+};
+
 export type Member = { id: string; email: string; role: string; created_at: number };
 
 export type WorkspaceMember = { user_id: string; email: string; created_at: number };
@@ -171,6 +188,14 @@ export const api = {
       `/api/admin/workspaces/${wsId}/documents`,
       { method: "POST", body: form }
     );
+  },
+  uploadMany: (wsId: string, files: File[]) => {
+    const form = new FormData();
+    files.forEach((file) => form.append("files", file));
+    return request<BatchUploadResult>(`/api/admin/workspaces/${wsId}/documents/batch`, {
+      method: "POST",
+      body: form,
+    });
   },
   deleteDocument: (docId: string) =>
     request<{ deleted: string }>(`/api/admin/documents/${docId}`, { method: "DELETE" }),

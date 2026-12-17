@@ -30,15 +30,39 @@ export default function WorkspacePanel({
 
   const current = workspaces.find((ws) => ws.id === currentId) ?? null;
 
-  async function upload(files: FileList | null) {
-    const file = files?.[0];
-    if (!file || !currentId) return;
+  async function upload(files: FileList | File[] | null) {
+    const list = files ? Array.from(files) : [];
+    if (list.length === 0 || !currentId) return;
+    if (list.length > 20) {
+      setNote({ kind: "err", text: "单次最多上传 20 个文件" });
+      if (inputRef.current) inputRef.current.value = "";
+      return;
+    }
     setBusy(true);
     setNote(null);
     try {
-      const result = await api.upload(currentId, file);
-      await onRefresh();
-      setNote({ kind: "ok", text: `已索引 ${result.title}（${result.chunks} 段）` });
+      if (list.length === 1) {
+        const result = await api.upload(currentId, list[0]);
+        await onRefresh();
+        setNote({ kind: "ok", text: `已索引 ${result.title}（${result.chunks} 段）` });
+      } else {
+        const result = await api.uploadMany(currentId, list);
+        if (result.succeeded > 0) await onRefresh();
+        if (result.failed === 0) {
+          setNote({ kind: "ok", text: `已索引 ${result.succeeded} 份文档` });
+        } else {
+          const failed = result.items.filter((item) => !item.ok);
+          const detail = failed
+            .slice(0, 3)
+            .map((item) => `${item.filename}（${item.error ?? "上传失败"}）`)
+            .join("；");
+          const more = failed.length > 3 ? ` 等 ${failed.length} 份` : "";
+          setNote({
+            kind: "err",
+            text: `成功 ${result.succeeded} 份，失败 ${result.failed} 份：${detail}${more}`,
+          });
+        }
+      }
     } catch (error) {
       setNote({ kind: "err", text: (error as Error).message });
     } finally {
@@ -145,12 +169,13 @@ export default function WorkspacePanel({
               : "border-slate-200 text-ink-400 hover:border-slate-300",
           ].join(" ")}
         >
-          {busy ? "上传并建索引中…" : "拖入文件或点击上传"}
-          <div className="mt-1 text-[10px] text-ink-300">Markdown / TXT / PDF / CSV / JSON</div>
+          {busy ? "上传并建索引中…" : "拖入一个或多个文件，或点击上传"}
+          <div className="mt-1 text-[10px] text-ink-300">Markdown / TXT / PDF / CSV / JSON · 最多 20 个</div>
         </div>
         <input
           ref={inputRef}
           type="file"
+          multiple
           accept={ACCEPT}
           className="hidden"
           onChange={(event) => void upload(event.target.files)}
@@ -158,7 +183,7 @@ export default function WorkspacePanel({
         {note && (
           <p
             className={[
-              "mt-2 text-[10px]",
+              "mt-2 break-words text-[10px]",
               note.kind === "ok" ? "text-emerald-600" : "text-red-600",
             ].join(" ")}
           >

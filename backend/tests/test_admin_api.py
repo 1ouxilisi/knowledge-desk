@@ -271,6 +271,59 @@ def test_upload_same_name_replaces_old(client) -> None:
     # 旧版本必须真的删掉，否则问「几点上班」可能命中改之前的条款。
     assert not any("九点整" in chunk.text for chunk, _ in store.search("九点整", top_k=5))
 
+def test_batch_upload_partial_success_and_audit(client) -> None:
+    """批量上传允许部分成功：坏文件给出逐条原因，好文件照常入库。"""
+    login(client)
+    ws_id = client.post("/api/admin/workspaces", json={"name": "批量上传库"}).json()["id"]
+    good_a = "报销制度：员工出差住宿标准为每晚四百元，超标部分需提前申请。".encode()
+    good_b = "请假流程：事假需提前一天在系统提交，连续超过三天由部门负责人审批。".encode()
+    response = client.post(
+        f"/api/admin/workspaces/{ws_id}/documents/batch",
+        files=[
+            ("files", ("报销制度.md", good_a, "text/markdown")),
+            ("files", ("请假流程.txt", good_b, "text/plain")),
+            ("files", ("picture.png", b"\x89PNG\r\n\x1a\n", "image/png")),
+            ("files", ("太短.md", "太短".encode(), "text/markdown")),
+        ],
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["total"] == 4
+    assert body["succeeded"] == 2
+    assert body["failed"] == 2
+    assert [item["filename"] for item in body["items"]] == [
+        "报销制度.md", "请假流程.txt", "picture.png", "太短.md"
+    ]
+    assert body["items"][0]["ok"] is True and body["items"][0]["chunks"] >= 1
+    assert body["items"][1]["ok"] is True
+    assert body["items"][2]["ok"] is False and ".png" in body["items"][2]["error"]
+    assert body["items"][3]["ok"] is False and "太少" in body["items"][3]["error"]
+
+    docs = client.get(f"/api/admin/workspaces/{ws_id}/documents").json()["items"]
+    assert sorted(item["title"] for item in docs) == ["报销制度", "请假流程"]
+    audit = client.db.query_one(
+        "SELECT COUNT(*) AS n FROM audit_log WHERE action = 'document.upload_batch'"
+    )
+    assert audit["n"] == 1
+
+
+def test_batch_upload_limits_and_permissions(client) -> None:
+    login(client)
+    ws_id = client.post("/api/admin/workspaces", json={"name": "批量边界库"}).json()["id"]
+    payload = [("files", (f"f{i}.md", b"x", "text/markdown")) for i in range(21)]
+    too_many = client.post(f"/api/admin/workspaces/{ws_id}/documents/batch", files=payload)
+    assert too_many.status_code == 400
+    assert "20" in too_many.json()["detail"]
+
+    client.cookies.clear()
+    login(client, "staff@example.com", "member-pass-1")
+    denied = client.post(
+        f"/api/admin/workspaces/{ws_id}/documents/batch",
+        files=[("files", ("a.md", "成员账号尝试批量上传应当被拒绝，不能写入任何文档。".encode(), "text/markdown"))],
+    )
+    assert denied.status_code == 403
+
+
 def test_member_only_sees_granted_workspaces(client) -> None:
     login(client)
     ws_a = client.post("/api/admin/workspaces", json={"name": "研发库"}).json()["id"]
