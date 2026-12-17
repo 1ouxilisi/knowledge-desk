@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { AgentNote, AgentTaskSummary } from "../lib/types";
+import type { AgentAuditIssue, AgentAuditOverview, AgentNote, AgentTaskSummary } from "../lib/types";
 
 type Props = {
   items: AgentTaskSummary[];
@@ -24,6 +24,10 @@ type Props = {
   exportHref: string;
   onRefresh: () => void;
   onCleanupFinished: () => void;
+  onAuditCheck: () => void;
+  auditOverview: AgentAuditOverview | null;
+  auditLoading: boolean;
+  auditError: boolean;
   onLoadMore: () => void;
 };
 
@@ -42,6 +46,15 @@ const STATUS_TONE: Record<string, string> = {
   cancelled: "bg-slate-100 text-ink-500",
   failed: "bg-red-50 text-red-600",
 };
+
+function auditIssueLabel(issue: AgentAuditIssue): string {
+  if (issue.kind === "anchor") {
+    return issue.reason === "anchor missing" ? "未锚定" : "锚定不匹配";
+  }
+  return issue.broken_at === null
+    ? "哈希链异常"
+    : `哈希链断点 #${issue.broken_at + 1}`;
+}
 
 function formatTime(seconds: number): string {
   return new Date(seconds * 1000).toLocaleString("zh-CN", {
@@ -75,6 +88,10 @@ export default function TaskHistory({
   exportHref,
   onRefresh,
   onCleanupFinished,
+  onAuditCheck,
+  auditOverview,
+  auditLoading,
+  auditError,
   onLoadMore,
 }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -89,6 +106,19 @@ export default function TaskHistory({
     ? totalCount
     : terminalStatuses.reduce((sum, key) => sum + (counts[key] ?? 0), 0);
   const noteTotalCount = Math.max(noteTotal, notes.length);
+  const auditAnomalies = auditOverview
+    ? [
+        auditOverview.broken - auditOverview.anchor.broken > 0
+          ? `${auditOverview.broken - auditOverview.anchor.broken} 个哈希链异常`
+          : "",
+        auditOverview.anchor.broken > 0
+          ? `${auditOverview.anchor.broken} 个锚定异常`
+          : "",
+        auditOverview.anchor.missing > 0
+          ? `${auditOverview.anchor.missing} 个未锚定`
+          : "",
+      ].filter(Boolean)
+    : [];
   const showTaskPanel = items.length > 0 || hasActiveFilter || totalCount > 0;
   const showNotesPanel = notes.length > 0 || hasActiveNoteFilter || noteTotalCount > 0;
 
@@ -101,34 +131,42 @@ export default function TaskHistory({
         <span className="font-mono text-[9px] text-ink-300">
           {items.length < totalCount ? `${items.length}/${totalCount} 条` : `${totalCount} 条`}
         </span>
-        {cleanupCount > 0 && (
+        <div className="ml-auto flex items-center gap-1.5">
           <button
             type="button"
-            onClick={onCleanupFinished}
-            title="清理当前筛选下已结束的任务，已保存笔记会保留"
-            className="ml-auto text-[10px] text-ink-400 hover:text-red-500"
+            disabled={auditLoading}
+            onClick={onAuditCheck}
+            title="重新计算当前工作区全部任务的审计哈希链与锚定状态"
+            className="text-[10px] text-accent-600 hover:text-accent-500 disabled:opacity-50"
           >
-            清理已结束 ({cleanupCount})
+            {auditLoading ? "体检中…" : auditOverview ? "重新体检" : "审计体检"}
           </button>
-        )}
-        <a
-          href={exportHref}
-          download="knowledge-desk-tasks.csv"
-          title="导出当前筛选结果（CSV）"
-          className={[
-            "text-[10px] text-accent-600 hover:text-accent-500",
-            cleanupCount > 0 ? "" : "ml-auto",
-          ].join(" ")}
-        >
-          导出 CSV
-        </a>
-        <button
-          type="button"
-          onClick={onRefresh}
-          className="text-[10px] text-ink-400 hover:text-ink-600"
-        >
-          刷新
-        </button>
+          {cleanupCount > 0 && (
+            <button
+              type="button"
+              onClick={onCleanupFinished}
+              title="清理当前筛选下已结束的任务，已保存笔记会保留"
+              className="text-[10px] text-ink-400 hover:text-red-500"
+            >
+              清理已结束 ({cleanupCount})
+            </button>
+          )}
+          <a
+            href={exportHref}
+            download="knowledge-desk-tasks.csv"
+            title="导出当前筛选结果（CSV）"
+            className="text-[10px] text-accent-600 hover:text-accent-500"
+          >
+            导出 CSV
+          </a>
+          <button
+            type="button"
+            onClick={onRefresh}
+            className="text-[10px] text-ink-400 hover:text-ink-600"
+          >
+            刷新
+          </button>
+        </div>
       </div>
       <div className="mt-2 flex items-center gap-1.5">
         <input
@@ -150,6 +188,51 @@ export default function TaskHistory({
           <option value="running">执行中 ({counts.running ?? 0})</option>
         </select>
       </div>
+      {auditOverview && (
+        <div
+          className={[
+            "mt-2 rounded-lg border px-2 py-1.5 text-[10px]",
+            auditOverview.healthy
+              ? "border-emerald-100 bg-emerald-50/60 text-emerald-700"
+              : "border-red-100 bg-red-50/60 text-red-700",
+          ].join(" ")}
+        >
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span className="font-medium">
+              审计体检：{auditAnomalies.length > 0 ? auditAnomalies.join(" · ") : "全部通过"}
+            </span>
+            <span className="font-mono text-[9px] opacity-70">
+              {auditOverview.tasks} 个任务 · {auditOverview.events} 条事件
+              {auditOverview.anchor.enabled
+                ? ` · 锚定 ${auditOverview.anchor.anchored}/${auditOverview.tasks}`
+                : ""}
+            </span>
+          </div>
+          {auditOverview.issues.length > 0 && (
+            <div className="mt-1 flex flex-wrap items-center gap-1">
+              {auditOverview.issues.slice(0, 4).map((issue) => (
+                <button
+                  key={issue.task_id}
+                  type="button"
+                  title={`${issue.question}（${issue.reason}）`}
+                  onClick={() => onOpen(issue.task_id)}
+                  className="rounded bg-white/80 px-1.5 py-px font-mono text-[9px] text-red-600 ring-1 ring-red-200 hover:bg-white"
+                >
+                  {issue.task_id.slice(0, 6)} · {auditIssueLabel(issue)}
+                </button>
+              ))}
+              {auditOverview.issues.length > 4 && (
+                <span className="text-[9px] opacity-70">
+                  另有 {auditOverview.issues.length - 4} 条
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {auditError && (
+        <p className="mt-1.5 text-[10px] text-red-500">审计体检请求失败，请稍后重试</p>
+      )}
       <div className="mt-2 flex max-h-[320px] flex-col divide-y divide-slate-100 overflow-y-auto">
         {items.map((item) => (
           <div key={item.task_id} className="flex items-center gap-2 py-1.5">

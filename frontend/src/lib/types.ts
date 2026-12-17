@@ -100,6 +100,33 @@ export type AgentAuditChain = {
   anchor?: AgentAuditAnchor;
 };
 
+export type AgentAuditIssue = {
+  kind: "chain" | "anchor";
+  task_id: string;
+  question: string;
+  status: TaskStatus;
+  reason: string;
+  broken_at: number | null;
+};
+
+export type AgentAuditOverview = {
+  workspace: string;
+  tasks: number;
+  events: number;
+  passed: number;
+  broken: number;
+  anchor: {
+    enabled: boolean;
+    anchored: number;
+    missing: number;
+    broken: number;
+  };
+  healthy: boolean;
+  issues: AgentAuditIssue[];
+  truncated: boolean;
+  checked_at: number;
+};
+
 export type AgentTaskContext = {
   title?: string;
   text?: string;

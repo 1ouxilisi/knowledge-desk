@@ -1,6 +1,6 @@
 /** One place for every admin call, so error handling cannot drift per screen. */
 
-import type { AgentAuditChain, AgentNote, AgentTask, AgentTaskSummary } from "./types";
+import type { AgentAuditChain, AgentAuditOverview, AgentNote, AgentTask, AgentTaskSummary } from "./types";
 
 export type SessionUser = { id: string; email: string; role: "admin" | "member" };
 
@@ -148,6 +148,14 @@ export const api = {
     return request<{ deleted: number; workspace: string }>(
       `/api/agent/tasks/cleanup${suffix ? `?${suffix}` : ""}`,
       { method: "POST" }
+    );
+  },
+  auditOverview: (workspace?: string) => {
+    const params = new URLSearchParams();
+    if (workspace) params.set("workspace", workspace);
+    const suffix = params.toString();
+    return request<AgentAuditOverview>(
+      `/api/agent/audit/overview${suffix ? `?${suffix}` : ""}`
     );
   },
   getAgentTask: (taskId: string) => request<AgentTask>(`/api/agent/tasks/${taskId}`),

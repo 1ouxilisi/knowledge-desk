@@ -894,6 +894,13 @@ def export_agent_tasks_csv(
     )
 
 
+@app.get("/api/agent/audit/overview")
+def agent_audit_overview(workspace: Optional[str] = None) -> Dict[str, Any]:
+    """Workspace-wide task audit health: hash chain + optional HMAC anchors."""
+    workspace_id = workspace or _default_workspace_id
+    return TASK_STORE.audit_overview(workspace_id)
+
+
 @app.get("/api/agent/tasks/{task_id}/audit/verify")
 def verify_agent_task_audit(task_id: str) -> Dict[str, Any]:
     """Verify the tamper-evident hash chain of a task's audit events."""

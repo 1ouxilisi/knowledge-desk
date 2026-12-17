@@ -1254,3 +1254,100 @@ def test_cleanup_tasks_api_respects_status_and_keyword() -> None:
     ).json()
     assert unrelated_list["total"] == 1
     assert client.get("/api/agent/notes", params={"workspace": workspace}).json()["total"] >= 1
+
+
+def test_audit_overview_summarizes_chain_and_anchor_states(tmp_path, monkeypatch) -> None:
+    monkeypatch.delenv("RAG_AUDIT_ANCHOR_KEY", raising=False)
+    db, store, kb, runtime = _runtime(tmp_path)
+    done = runtime.create(kb, "记一条笔记：体检异常样本")
+    runtime.approve(done["task_id"], kb, approved=True)
+    runtime.create(kb, "知识库里有多少个片段")
+
+    clean = store.audit_overview("")
+    assert clean["tasks"] == 2 and clean["passed"] == 2 and clean["broken"] == 0
+    assert clean["healthy"] is True and clean["issues"] == [] and clean["truncated"] is False
+    assert clean["events"] == sum(len(store.events(t["task_id"])) for t in store.list_tasks(""))
+    assert clean["anchor"] == {
+        "enabled": False, "anchored": 0, "missing": 0, "broken": 0,
+    }
+
+    # Rewrite one event without fixing the chain; the overview pinpoints it.
+    db.execute(
+        "UPDATE agent_task_events SET detail='rewritten' WHERE task_id=? AND event='created'",
+        (done["task_id"],),
+    )
+    damaged = store.audit_overview("")
+    assert damaged["healthy"] is False
+    assert damaged["passed"] == 1 and damaged["broken"] == 1
+    assert len(damaged["issues"]) == 1
+    issue = damaged["issues"][0]
+    assert issue["task_id"] == done["task_id"]
+    assert issue["kind"] == "chain" and issue["reason"] == "hash mismatch"
+    assert issue["broken_at"] == 0
+
+    # Turning on HMAC makes older valid tasks show up as unanchored, while a
+    # newly approved one verifies. A whole-chain rewrite is caught by the anchor.
+    monkeypatch.setenv("RAG_AUDIT_ANCHOR_KEY", "overview-secret")
+    anchored_task = runtime.create(kb, "记一条笔记：体检锚定样本")
+    runtime.approve(anchored_task["task_id"], kb, approved=True)
+    anchored_view = store.audit_overview("")
+    assert anchored_view["anchor"] == {
+        "enabled": True, "anchored": 1, "missing": 1, "broken": 0,
+    }
+    assert anchored_view["healthy"] is False
+    kinds = {(item["kind"], item["reason"]) for item in anchored_view["issues"]}
+    assert kinds == {("chain", "hash mismatch"), ("anchor", "anchor missing")}
+
+    target = anchored_task["task_id"]
+    rows = store.events(target)
+    rows[1]["detail"] = "full rewrite"
+    prev = ""
+    for row in rows:
+        digest = store._event_hash(target, row["at"], row["event"], row["detail"], prev)
+        db.execute(
+            "UPDATE agent_task_events SET detail=?, prev_hash=?, hash=? "
+            "WHERE task_id=? AND at=? AND event=?",
+            (row["detail"], prev, digest, target, row["at"], row["event"]),
+        )
+        prev = digest
+    rewritten = store.audit_overview("")
+    assert rewritten["broken"] == 2 and rewritten["passed"] == 1
+    assert rewritten["anchor"]["broken"] == 1
+    assert rewritten["anchor"]["anchored"] == 0
+    assert rewritten["anchor"]["missing"] == 1
+    assert any(
+        item["kind"] == "anchor" and item["reason"] == "anchor mismatch"
+        and item["task_id"] == target
+        for item in rewritten["issues"]
+    )
+
+
+def test_audit_overview_api_is_workspace_scoped() -> None:
+    client = TestClient(app)
+    workspace = f"overview-{int(time.time() * 1000)}"
+    other = f"overview-other-{int(time.time() * 1000)}"
+    done = client.post(
+        "/api/agent/tasks",
+        json={"message": "知识库里有多少个片段", "workspace": workspace},
+    ).json()
+    pending = client.post(
+        "/api/agent/tasks",
+        json={"message": "记一条笔记：体检接口待审批", "workspace": workspace},
+    ).json()
+    client.post(
+        "/api/agent/tasks",
+        json={"message": "知识库里有多少个片段", "workspace": other},
+    )
+    response = client.get("/api/agent/audit/overview", params={"workspace": workspace})
+    assert response.status_code == 200
+    overview = response.json()
+    assert overview["workspace"] == workspace
+    assert overview["tasks"] == 2 and overview["passed"] == 2 and overview["broken"] == 0
+    assert overview["events"] >= 2 and overview["healthy"] is True
+    assert overview["issues"] == [] and overview["truncated"] is False
+    assert done["task_id"] and pending["status"] == "awaiting_approval"
+    other_view = client.get("/api/agent/audit/overview", params={"workspace": other}).json()
+    assert other_view["tasks"] == 1 and other_view["passed"] == 1
+    assert client.get(
+        "/api/agent/audit/overview", params={"workspace": f"missing-{workspace}"}
+    ).json()["tasks"] == 0

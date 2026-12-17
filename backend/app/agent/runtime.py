@@ -489,6 +489,83 @@ class AgentTaskStore:
         """Recompute the per-task hash chain and report the first broken entry."""
         return self._verify_event_list(task_id, self.events(task_id))
 
+    def audit_overview(self, workspace_id: str) -> Dict[str, Any]:
+        """Workspace-wide integrity summary: recompute every task's hash chain
+        and, when configured, verify its HMAC anchor."""
+        rows = self.db.query(
+            "SELECT id, question, status FROM agent_tasks WHERE workspace_id=? "
+            "ORDER BY updated_at DESC, created_at DESC",
+            (workspace_id,),
+        )
+        anchor_enabled = bool(self._anchor_secret())
+        events_total = 0
+        passed = 0
+        broken = 0
+        anchored = 0
+        missing = 0
+        anchor_broken = 0
+        issues: List[Dict[str, Any]] = []
+        for row in rows:
+            task_id = str(row["id"])
+            events = self.events(task_id)
+            events_total += len(events)
+            result = self._verify_event_list(task_id, events)
+            anchor = result.get("anchor") or {}
+            base_issue = {
+                "task_id": task_id,
+                "question": str(row["question"]),
+                "status": str(row["status"]),
+            }
+            if result["valid"]:
+                passed += 1
+                if anchor_enabled:
+                    if anchor.get("valid") is True:
+                        anchored += 1
+                    elif anchor.get("valid") is False:
+                        anchor_broken += 1
+                        issues.append({
+                            **base_issue,
+                            "kind": "anchor",
+                            "reason": "anchor mismatch",
+                            "broken_at": result.get("broken_at"),
+                        })
+                    else:
+                        missing += 1
+                        issues.append({
+                            **base_issue,
+                            "kind": "anchor",
+                            "reason": anchor.get("reason") or "anchor missing",
+                            "broken_at": None,
+                        })
+            else:
+                broken += 1
+                reason = str(result.get("reason") or "invalid")
+                if anchor_enabled and reason == "anchor mismatch":
+                    anchor_broken += 1
+                issues.append({
+                    **base_issue,
+                    "kind": "anchor" if reason == "anchor mismatch" else "chain",
+                    "reason": reason,
+                    "broken_at": result.get("broken_at"),
+                })
+        return {
+            "workspace": workspace_id,
+            "tasks": len(rows),
+            "events": events_total,
+            "passed": passed,
+            "broken": broken,
+            "anchor": {
+                "enabled": anchor_enabled,
+                "anchored": anchored,
+                "missing": missing,
+                "broken": anchor_broken,
+            },
+            "healthy": broken == 0 and missing == 0 and anchor_broken == 0,
+            "issues": issues[:20],
+            "truncated": len(issues) > 20,
+            "checked_at": _now(),
+        }
+
     def find_by_request_id(self, workspace_id: str, request_id: str) -> Optional[str]:
         if not request_id:
             return None

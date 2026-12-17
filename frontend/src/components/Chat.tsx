@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { AgentNote, AgentTaskSummary, ChatMode, Message, TaskAction } from "../lib/types";
+import type { AgentAuditOverview, AgentNote, AgentTaskSummary, ChatMode, Message, TaskAction } from "../lib/types";
 import MessageBubble from "./MessageBubble";
 import TaskHistory from "./TaskHistory";
 
@@ -35,6 +35,10 @@ type Props = {
   onDeleteNote: (noteId: string) => void;
   onRefreshTasks: () => void;
   onCleanupFinished: () => void;
+  onAuditCheck: () => void;
+  auditOverview: AgentAuditOverview | null;
+  auditLoading: boolean;
+  auditError: boolean;
   onLoadMoreTasks: () => void;
   // 空库时不摆示例问题：那三条是讲 RAG 技术的，客户点了只会得到拒答，
   // 看起来像系统坏了。先等人上传东西。
@@ -110,6 +114,10 @@ export default function Chat({
   onDeleteNote,
   onRefreshTasks,
   onCleanupFinished,
+  onAuditCheck,
+  auditOverview,
+  auditLoading,
+  auditError,
   onLoadMoreTasks,
   hasDocuments,
 }: Props) {
@@ -157,6 +165,10 @@ export default function Chat({
               exportHref={exportHref}
               onRefresh={onRefreshTasks}
               onCleanupFinished={onCleanupFinished}
+              onAuditCheck={onAuditCheck}
+              auditOverview={auditOverview}
+              auditLoading={auditLoading}
+              auditError={auditError}
               onLoadMore={onLoadMoreTasks}
             />
           )}

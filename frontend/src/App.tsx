@@ -8,6 +8,7 @@ import { api, type SessionUser, type Workspace } from "./lib/api";
 import { streamChat } from "./lib/sse";
 import { fetchTeam } from "./lib/team";
 import type {
+  AgentAuditOverview,
   AgentNote,
   AgentTask,
   AgentTaskSummary,
@@ -80,6 +81,9 @@ export default function App() {
   const [notes, setNotes] = useState<AgentNote[]>([]);
   const [taskTotal, setTaskTotal] = useState(0);
   const [taskCounts, setTaskCounts] = useState<Record<string, number>>({ all: 0 });
+  const [auditOverview, setAuditOverview] = useState<AgentAuditOverview | null>(null);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState(false);
   const [taskLoadingMore, setTaskLoadingMore] = useState(false);
   const [taskQuery, setTaskQuery] = useState("");
   const [taskStatus, setTaskStatus] = useState("all");
@@ -179,6 +183,8 @@ export default function App() {
       setTaskHistory(taskPayload.items);
       setTaskTotal(taskPayload.total ?? taskPayload.items.length);
       setTaskCounts(taskPayload.counts ?? { all: taskPayload.total ?? taskPayload.items.length });
+      setAuditOverview(null);
+      setAuditError(false);
     } catch {
       /* task history is auxiliary; keep the chat usable if it fails */
     }
@@ -399,6 +405,19 @@ export default function App() {
       /* keep the panel as-is; refresh reconciles after transient errors */
     }
   }, [authMode, workspaceId, taskStatus, taskQuery, taskTotal, taskCounts, refreshPanel]);
+
+  const checkAudit = useCallback(async () => {
+    setAuditLoading(true);
+    setAuditError(false);
+    try {
+      const workspace = authMode === "ready" ? workspaceId ?? undefined : undefined;
+      setAuditOverview(await api.auditOverview(workspace));
+    } catch {
+      setAuditError(true);
+    } finally {
+      setAuditLoading(false);
+    }
+  }, [authMode, workspaceId]);
 
   const deleteTask = useCallback(async (taskId: string) => {
     if (!window.confirm("删除这条任务记录？已保存的笔记会保留。")) return;
@@ -719,6 +738,10 @@ export default function App() {
             })()}
             onRefreshTasks={refreshPanel}
             onCleanupFinished={cleanupFinishedTasks}
+            onAuditCheck={checkAudit}
+            auditOverview={auditOverview}
+            auditLoading={auditLoading}
+            auditError={auditError}
             onLoadMoreTasks={loadMoreTasks}
             hasDocuments={authMode === "ready" ? docs.length > 0 : undefined}
           />
