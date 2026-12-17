@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 # A column definition that can be appended to an existing table. Every column
 # in _SCHEMA is written in exactly this shape (name, type, optional default),
@@ -199,6 +199,17 @@ CREATE TABLE IF NOT EXISTS agent_notes (
     updated_at   REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_agent_notes_ws ON agent_notes(workspace_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS api_tokens (
+    id           TEXT PRIMARY KEY,
+    name         TEXT NOT NULL,
+    token_hash   TEXT NOT NULL UNIQUE,
+    prefix       TEXT NOT NULL,
+    created_at   REAL NOT NULL,
+    expires_at   REAL NOT NULL DEFAULT 0,
+    last_used_at REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_api_tokens_created ON api_tokens(created_at DESC);
 
 CREATE TABLE IF NOT EXISTS answer_feedback (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -18,6 +18,7 @@ from fastapi import APIRouter, Cookie, Depends, File, Header, HTTPException, Req
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from . import api_tokens as api_tokens_mod
 from . import auth as auth_mod
 from . import lexicon as lexicon_mod
 from . import quota as quota_mod
@@ -78,11 +79,21 @@ def state() -> AdminState:
 def current_user(
     kd_session: Optional[str] = Cookie(default=None, alias=COOKIE_NAME),
     authorization: Optional[str] = Header(default=None),
+    x_api_token: Optional[str] = Header(default=None, alias="X-API-Token"),
 ) -> auth_mod.User:
     st = state()
     token = kd_session or ""
     if authorization and authorization.lower().startswith("bearer "):
         token = authorization[7:].strip()
+    for raw in (x_api_token or "", token):
+        principal = api_tokens_mod.resolve_token(st.db, raw)
+        if principal is not None:
+            return auth_mod.User(
+                id=principal["id"],
+                email=principal["email"],
+                role=principal["role"],
+                created_at=principal["created_at"],
+            )
     user = auth_mod.resolve_session(st.db, token)
     if user is None:
         raise HTTPException(401, "未登录或登录已过期")
@@ -210,6 +221,41 @@ def put_lexicon(
         "max_terms": lexicon_mod.MAX_TERMS,
         "rebuilt_workspaces": len(workspaces),
     }
+
+
+@router.get("/tokens")
+def token_list(user: auth_mod.User = Depends(require_admin)) -> Dict[str, Any]:
+    st = state()
+    return {"items": api_tokens_mod.list_tokens(st.db)}
+
+
+class TokenCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=api_tokens_mod.MAX_NAME)
+    expires_in_days: int = 0
+
+
+@router.post("/tokens")
+def token_create(
+    req: TokenCreate, user: auth_mod.User = Depends(require_admin)
+) -> Dict[str, Any]:
+    st = state()
+    try:
+        created = api_tokens_mod.create_token(
+            st.db, req.name, req.expires_in_days, actor_id=user.id
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return created
+
+
+@router.delete("/tokens/{token_id}")
+def token_revoke(
+    token_id: str, user: auth_mod.User = Depends(require_admin)
+) -> Dict[str, Any]:
+    st = state()
+    if not api_tokens_mod.revoke_token(st.db, token_id, actor_id=user.id):
+        raise HTTPException(404, "令牌不存在")
+    return {"deleted": token_id}
 
 
 @router.get("/feedback")

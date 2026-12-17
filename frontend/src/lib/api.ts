@@ -38,6 +38,16 @@ export type Member = { id: string; email: string; role: string; created_at: numb
 
 export type WorkspaceMember = { user_id: string; email: string; created_at: number };
 
+export type ApiToken = {
+  id: string;
+  name: string;
+  prefix: string;
+  created_at: number;
+  expires_at: number;
+  last_used_at: number;
+  active: boolean;
+};
+
 export type FeedbackEntry = {
   id: number;
   at: number;
@@ -187,6 +197,14 @@ export const api = {
       actions: string[];
     }>(`/api/admin/audit?${params.toString()}`);
   },
+  tokens: () => request<{ items: ApiToken[] }>("/api/admin/tokens"),
+  createToken: (name: string, expires_in_days: number) =>
+    request<{ token: string; item: ApiToken }>("/api/admin/tokens", {
+      method: "POST",
+      body: JSON.stringify({ name, expires_in_days }),
+    }),
+  revokeToken: (id: string) =>
+    request<{ deleted: string }>(`/api/admin/tokens/${id}`, { method: "DELETE" }),
   feedback: (payload: {
     question: string;
     answer: string;

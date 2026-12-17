@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   api,
+  type ApiToken,
   type AuditEntry,
   type FeedbackEntry,
   type Member,
@@ -35,7 +36,7 @@ const ACTION_LABEL: Record<string, string> = {
   "lexicon.update": "更新领域词典",
 };
 
-const TABS = ["成员", "反馈", "审计", "备份"] as const;
+const TABS = ["成员", "令牌", "反馈", "审计", "备份"] as const;
 
 export default function Settings({ user, onClose, onSignedOut }: Props) {
   const [tab, setTab] = useState<(typeof TABS)[number]>("成员");
@@ -52,6 +53,10 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
   const [feedbackVerdict, setFeedbackVerdict] = useState("");
   const [feedbackQuery, setFeedbackQuery] = useState("");
   const [feedbackOffset, setFeedbackOffset] = useState(0);
+  const [tokens, setTokens] = useState<ApiToken[]>([]);
+  const [tokenName, setTokenName] = useState("");
+  const [tokenDays, setTokenDays] = useState("30");
+  const [newToken, setNewToken] = useState("");
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [workspaceAccess, setWorkspaceAccess] = useState<Record<string, string[]>>({});
   const [myQuota, setMyQuota] = useState<QuotaSnapshot | null>(null);
@@ -72,13 +77,14 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
       const me = await api.me();
       setMyQuota(me.quota ?? null);
       if (isAdmin) {
-        const [m, a, w, q, lx, f] = await Promise.all([
+        const [m, a, w, q, lx, f, tk] = await Promise.all([
           api.members(),
           api.audit(150),
           api.workspaces(),
           api.quota(),
           api.lexicon(),
           api.adminFeedback(50),
+          api.tokens(),
         ]);
         setMembers(m.items);
         setAudit(a.items);
@@ -94,6 +100,7 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
         setFeedbackTotal(f.total);
         setFeedbackCounts(f.counts);
         setFeedbackOffset(0);
+        setTokens(tk.items);
         const entries = await Promise.all(
           w.items.map(async (ws) => {
             const access = await api.workspaceMembers(ws.id);
@@ -125,6 +132,43 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
       setAuditOffset(offset);
     } catch (error) {
       setNote({ kind: "err", text: (error as Error).message });
+    }
+  }
+
+  async function createToken() {
+    if (!tokenName.trim()) {
+      setNote({ kind: "err", text: "请填写令牌用途名称" });
+      return;
+    }
+    try {
+      const result = await api.createToken(tokenName.trim(), Number(tokenDays));
+      setNewToken(result.token);
+      setTokenName("");
+      setNote({ kind: "ok", text: "令牌已创建，明文只在下面显示这一次" });
+      await load();
+    } catch (error) {
+      setNote({ kind: "err", text: (error as Error).message });
+    }
+  }
+
+  async function revokeToken(id: string, name: string) {
+    if (!window.confirm(`撤销令牌「${name}」？使用它的脚本会立即失效。`)) return;
+    try {
+      await api.revokeToken(id);
+      if (newToken && tokens.find((item) => item.id === id)) setNewToken("");
+      setNote({ kind: "ok", text: `已撤销令牌「${name}」` });
+      await load();
+    } catch (error) {
+      setNote({ kind: "err", text: (error as Error).message });
+    }
+  }
+
+  async function copyNewToken() {
+    try {
+      await navigator.clipboard.writeText(newToken);
+      setNote({ kind: "ok", text: "令牌已复制到剪贴板" });
+    } catch {
+      setNote({ kind: "err", text: "复制失败，请手动选中上方令牌复制" });
     }
   }
 
@@ -442,6 +486,118 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
               >
                 退出登录
               </button>
+            </div>
+          )}
+
+          {tab === "令牌" && (
+            <div className="space-y-4">
+              {!isAdmin && <p className="text-[11px] text-ink-400">仅管理员可管理 API 令牌。</p>}
+              {isAdmin && (
+                <>
+                  <p className="text-[11px] leading-relaxed text-ink-500">
+                    管理员自动化令牌：脚本在 <code className="rounded bg-slate-100 px-1 font-mono text-[10px]">Authorization: Bearer</code>{" "}
+                    或 <code className="rounded bg-slate-100 px-1 font-mono text-[10px]">X-API-Token</code>{" "}
+                    中携带即可调用 <code className="rounded bg-slate-100 px-1 font-mono text-[10px]">/api/*</code>，不占每日问答配额。
+                    库里只存哈希，明文只在创建时显示一次；不再使用的令牌请及时撤销。
+                  </p>
+                  <section>
+                    <h3 className="text-[11px] font-medium text-ink-600">创建令牌</h3>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <input
+                        value={tokenName}
+                        onChange={(event) => setTokenName(event.target.value)}
+                        placeholder="用途，例如：日报脚本"
+                        maxLength={60}
+                        className="min-w-[160px] flex-1 rounded border border-slate-200 px-2 py-1.5 text-[12px] outline-none focus:border-accent-400"
+                      />
+                      <select
+                        value={tokenDays}
+                        onChange={(event) => setTokenDays(event.target.value)}
+                        className="rounded border border-slate-200 px-2 py-1.5 text-[11px]"
+                      >
+                        <option value="30">30 天有效</option>
+                        <option value="90">90 天有效</option>
+                        <option value="365">365 天有效</option>
+                        <option value="0">永久有效</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => void createToken()}
+                        className="rounded bg-ink-900 px-3 py-1.5 text-[11px] text-white"
+                      >
+                        创建令牌
+                      </button>
+                    </div>
+                    {newToken && (
+                      <div className="mt-2 rounded border border-amber-200 bg-amber-50 px-3 py-2">
+                        <p className="text-[10px] text-amber-700">
+                          请立即复制。关闭设置或刷新后无法再次查看完整令牌：
+                        </p>
+                        <div className="mt-1.5 flex items-start gap-2">
+                          <code className="min-w-0 flex-1 break-all rounded bg-white px-2 py-1 font-mono text-[10px] text-ink-700">
+                            {newToken}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => void copyNewToken()}
+                            className="shrink-0 rounded bg-amber-600 px-2.5 py-1 text-[10px] text-white"
+                          >
+                            复制
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </section>
+                  <section>
+                    <h3 className="text-[11px] font-medium text-ink-600">已创建令牌</h3>
+                    <ul className="mt-2 divide-y divide-slate-100">
+                      {tokens.map((token) => (
+                        <li key={token.id} className="flex flex-wrap items-center gap-2 py-2">
+                          <span className="min-w-0 flex-1 truncate text-[12px] text-ink-700">
+                            {token.name}
+                          </span>
+                          <code className="rounded bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] text-ink-400">
+                            {token.prefix}…
+                          </code>
+                          <span
+                            className={
+                              token.active
+                                ? "rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] text-emerald-600"
+                                : "rounded bg-red-50 px-1.5 py-0.5 text-[10px] text-red-500"
+                            }
+                          >
+                            {token.active
+                              ? token.expires_at === 0
+                                ? "永久"
+                                : `${new Date(token.expires_at * 1000).toLocaleDateString("zh-CN")} 到期`
+                              : "已过期"}
+                          </span>
+                          <span className="text-[10px] text-ink-300">
+                            {token.last_used_at
+                              ? `最近使用 ${new Date(token.last_used_at * 1000).toLocaleString("zh-CN", {
+                                  month: "2-digit",
+                                  day: "2-digit",
+                                  hour: "2-digit",
+                                  minute: "2-digit",
+                                })}`
+                              : "尚未使用"}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void revokeToken(token.id, token.name)}
+                            className="text-[10px] text-ink-300 hover:text-red-500"
+                          >
+                            撤销
+                          </button>
+                        </li>
+                      ))}
+                      {tokens.length === 0 && (
+                        <p className="py-1 text-[11px] text-ink-300">暂无令牌。</p>
+                      )}
+                    </ul>
+                  </section>
+                </>
+              )}
             </div>
           )}
 

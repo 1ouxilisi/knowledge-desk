@@ -52,6 +52,7 @@ from .agent.task_report import (
     render_tasks_csv,
 )
 from .auth import ensure_bootstrap_admin, resolve_session
+from . import api_tokens
 from .config import settings
 from .db import Database, default_db_path
 from .followup import retrieval_query as rewrite_followup_query
@@ -174,10 +175,15 @@ def _request_principal(request: Request) -> Optional[Dict[str, str]]:
         supplied == f"Bearer {env_token}"
         or request.headers.get("x-api-token", "") == env_token
     ):
-        return {"id": "api-token", "role": "admin", "email": "api-token"}
-    token = request.cookies.get("kd_session", "")
-    if not token and supplied.lower().startswith("bearer "):
-        token = supplied[7:].strip()
+        return {"id": "api-token", "role": "admin", "email": "api-token", "api_token": True}
+    bearer = supplied[7:].strip() if supplied.lower().startswith("bearer ") else ""
+    x_token = request.headers.get("x-api-token", "").strip()
+    for raw in (bearer, x_token):
+        if raw:
+            token_principal = api_tokens.resolve_token(_database, raw)
+            if token_principal is not None:
+                return token_principal
+    token = request.cookies.get("kd_session", "") or bearer
     if not token:
         return None
     user = resolve_session(_database, token)
@@ -227,12 +233,16 @@ async def _guard(request, call_next):
     path = request.url.path
     if path.startswith("/api/") and path != "/api/health":
         token = token_from_env()
-        if token:
-            supplied = request.headers.get("authorization", "")
-            if supplied != f"Bearer {token}" and request.headers.get("x-api-token", "") != token:
-                return JSONResponse({"detail": "unauthorized"}, status_code=401)
         principal = _request_principal(request)
         request.state.principal = principal
+        if token:
+            supplied = request.headers.get("authorization", "")
+            env_ok = (
+                supplied == f"Bearer {token}"
+                or request.headers.get("x-api-token", "") == token
+            )
+            if not env_ok and not (principal and principal.get("api_token")):
+                return JSONResponse({"detail": "unauthorized"}, status_code=401)
         if (
             not EPHEMERAL
             and _database is not None
@@ -255,7 +265,7 @@ async def _guard(request, call_next):
             not EPHEMERAL
             and _database is not None
             and principal is not None
-            and principal.get("id") != "api-token"
+            and not principal.get("api_token")
             and request.method == "POST"
             and path in QUOTA_PATHS
             and settings.user_daily_quota > 0
