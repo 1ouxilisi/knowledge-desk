@@ -1,6 +1,6 @@
 /** One place for every admin call, so error handling cannot drift per screen. */
 
-import type { AgentTask } from "./types";
+import type { AgentTask, AgentTaskSummary } from "./types";
 
 export type SessionUser = { id: string; email: string; role: "admin" | "member" };
 
@@ -118,6 +118,12 @@ export const api = {
   audit: (limit = 100) => request<{ items: AuditEntry[] }>(`/api/admin/audit?limit=${limit}`),
 
   // Durable agent tasks (Agent 3.0)
+  listAgentTasks: (workspace?: string, limit = 20) => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (workspace) params.set("workspace", workspace);
+    return request<{ items: AgentTaskSummary[] }>(`/api/agent/tasks?${params.toString()}`);
+  },
+  getAgentTask: (taskId: string) => request<AgentTask>(`/api/agent/tasks/${taskId}`),
   createAgentTask: (payload: {
     message: string;
     history?: Array<{ role: string; content: string }>;

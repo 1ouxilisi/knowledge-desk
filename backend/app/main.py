@@ -26,7 +26,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -778,6 +778,15 @@ def create_agent_task(req: ChatRequest) -> Dict[str, Any]:
         raise HTTPException(400, str(exc)) from exc
     METRICS.task_created(task["status"])
     return task
+
+
+@app.get("/api/agent/tasks")
+def list_agent_tasks(
+    workspace: Optional[str] = None,
+    limit: int = Query(default=20, ge=1, le=100),
+) -> Dict[str, Any]:
+    """Recent durable tasks, newest first; used by the task-mode history panel."""
+    return {"items": TASK_STORE.list_tasks(workspace or _default_workspace_id, limit)}
 
 
 @app.get("/api/agent/tasks/{task_id}")

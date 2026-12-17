@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import type { ChatMode, Message, TaskAction } from "../lib/types";
+import type { AgentTaskSummary, ChatMode, Message, TaskAction } from "../lib/types";
 import MessageBubble from "./MessageBubble";
+import TaskHistory from "./TaskHistory";
 
 type Props = {
   messages: Message[];
@@ -11,6 +12,9 @@ type Props = {
   onSend: (text: string) => void;
   onStop: () => void;
   onTaskAction: (messageId: string, taskId: string, action: TaskAction) => void;
+  taskHistory: AgentTaskSummary[];
+  onOpenTask: (taskId: string) => void;
+  onRefreshTasks: () => void;
   // 空库时不摆示例问题：那三条是讲 RAG 技术的，客户点了只会得到拒答，
   // 看起来像系统坏了。先等人上传东西。
   hasDocuments?: boolean;
@@ -62,6 +66,9 @@ export default function Chat({
   onSend,
   onStop,
   onTaskAction,
+  taskHistory,
+  onOpenTask,
+  onRefreshTasks,
   hasDocuments,
 }: Props) {
   const [draft, setDraft] = useState("");
@@ -84,6 +91,14 @@ export default function Chat({
     <div className="flex h-full flex-col">
       <div className="flex-1 overflow-y-auto px-6 py-5">
         <div className="mx-auto flex max-w-4xl flex-col gap-4">
+          {mode === "task" && (
+            <TaskHistory
+              items={taskHistory}
+              onOpen={onOpenTask}
+              onRefresh={onRefreshTasks}
+            />
+          )}
+
           {messages.length === 0 && (
             <div className="mt-6 text-center">
               <h1 className="text-[20px] font-semibold text-ink-900">

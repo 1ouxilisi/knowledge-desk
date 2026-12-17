@@ -9,6 +9,7 @@ import { streamChat } from "./lib/sse";
 import { fetchTeam } from "./lib/team";
 import type {
   AgentTask,
+  AgentTaskSummary,
   ChatMode,
   Doc,
   Message,
@@ -27,6 +28,27 @@ function taskSources(task: AgentTask): Source[] {
     score: typeof context.score === "number" ? context.score : 0,
     preview: typeof context.text === "string" ? context.text : "",
   }));
+}
+
+function taskMessageFields(task: AgentTask): Partial<Message> {
+  let answer = task.answer;
+  if (!answer && task.status === "cancelled") {
+    answer =
+      task.stopped === "approval_rejected"
+        ? "已拒绝写入，任务已取消。"
+        : "任务已取消。";
+  }
+  return {
+    content: answer,
+    task,
+    planner: task.planner,
+    retrieved: task.contexts.length,
+    sources: taskSources(task),
+    refused: task.refused,
+    elapsed: Math.max(0, Math.round((task.updated_at - task.created_at) * 1000)),
+    mode: "task",
+    error: task.status === "failed" ? task.error || "任务执行失败" : undefined,
+  };
 }
 
 /**
@@ -49,6 +71,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const [streaming, setStreaming] = useState(false);
+  const [taskHistory, setTaskHistory] = useState<AgentTaskSummary[]>([]);
   const [mode, setMode] = useState<ChatMode>("fast");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const abortRef = useRef<(() => void) | null>(null);
@@ -130,10 +153,24 @@ export default function App() {
     }
   }, []);
 
+  const refreshTasks = useCallback(async () => {
+    try {
+      const workspace = authMode === "ready" ? workspaceId ?? undefined : undefined;
+      const payload = await api.listAgentTasks(workspace);
+      setTaskHistory(payload.items);
+    } catch {
+      /* task history is auxiliary; keep the chat usable if it fails */
+    }
+  }, [authMode, workspaceId]);
+
   useEffect(() => {
     if (authMode === "ready") void loadWorkspaces();
     if (authMode === "demo") void refresh();
   }, [authMode, loadWorkspaces, refresh]);
+
+  useEffect(() => {
+    if (mode === "task") void refreshTasks();
+  }, [mode, refreshTasks]);
 
   useEffect(() => {
     if (authMode === "ready" && workspaceId) void refresh();
@@ -157,27 +194,12 @@ export default function App() {
             : action === "cancel"
             ? await api.cancelAgentTask(taskId)
             : await api.resumeAgentTask(taskId);
-        patch(messageId, (item) => {
-          let answer = task.answer;
-          if (!answer && task.status === "cancelled") {
-            answer =
-              task.stopped === "approval_rejected"
-                ? "已拒绝写入，任务已取消。"
-                : "任务已取消。";
-          }
-          return {
-            ...item,
-            task,
-            taskBusy: false,
-            content: answer || item.content,
-            retrieved: task.contexts.length,
-            sources: taskSources(task),
-            refused: task.refused,
-            elapsed: Math.max(0, Math.round((task.updated_at - task.created_at) * 1000)),
-            mode: "task",
-            error: task.status === "failed" ? task.error || "任务执行失败" : undefined,
-          };
-        });
+        patch(messageId, (item) => ({
+          ...item,
+          ...taskMessageFields(task),
+          taskBusy: false,
+        }));
+        void refreshTasks();
       } catch (error) {
         patch(messageId, (item) => ({
           ...item,
@@ -186,7 +208,32 @@ export default function App() {
         }));
       }
     },
-    [patch]
+    [patch, refreshTasks]
+  );
+
+  const openTask = useCallback(
+    async (taskId: string) => {
+      try {
+        const task = await api.getAgentTask(taskId);
+        const existing = messages.find((item) => item.task?.task_id === taskId);
+        if (existing) {
+          patch(existing.id, (item) => ({ ...item, ...taskMessageFields(task) }));
+          return;
+        }
+        const fields = taskMessageFields(task);
+        setMessages((prev) => {
+          if (prev.some((item) => item.task?.task_id === taskId)) return prev;
+          return [
+            ...prev,
+            { id: nextId(), role: "user", content: task.question },
+            { id: nextId(), role: "assistant", ...fields, content: fields.content ?? "" },
+          ];
+        });
+      } catch {
+        /* keep the previous view if the task disappeared */
+      }
+    },
+    [messages, patch]
   );
 
   const send = useCallback(
@@ -253,20 +300,10 @@ export default function App() {
           .then((task) => {
             patch(assistantId, (item) => ({
               ...item,
-              content: task.answer,
+              ...taskMessageFields(task),
               streaming: false,
-              task,
-              planner: task.planner,
-              retrieved: task.contexts.length,
-              sources: taskSources(task),
-              refused: task.refused,
-              elapsed: Math.max(
-                0,
-                Math.round((task.updated_at - task.created_at) * 1000)
-              ),
-              mode: "task",
-              error: task.status === "failed" ? task.error || "任务执行失败" : undefined,
             }));
+            void refreshTasks();
           })
           .catch((error: unknown) => {
             patch(assistantId, (item) => ({
@@ -315,7 +352,7 @@ export default function App() {
         },
       }, mode);
     },
-    [messages, patch, mode, authMode, workspaceId]
+    [messages, patch, mode, authMode, workspaceId, refreshTasks]
   );
 
   const stop = useCallback(() => {
@@ -447,6 +484,9 @@ export default function App() {
             onSend={send}
             onStop={stop}
             onTaskAction={actOnTask}
+            taskHistory={taskHistory}
+            onOpenTask={openTask}
+            onRefreshTasks={refreshTasks}
             hasDocuments={authMode === "ready" ? docs.length > 0 : undefined}
           />
         </main>

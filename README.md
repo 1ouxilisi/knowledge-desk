@@ -264,7 +264,7 @@ AUC 1.00；0.35 这条线上正例零误拒、负例零漏放，扫出来的最�
 
 ## Agent 3.0：可恢复任务与人工审批
 
-`/api/agent` 的 SSE 链路仍然是无状态的：连接断开，计划与工具证据就丢了。3.0 另加了一条**持久化任务 API**，把 Agent 从「一次聊天」升级为「可中断、可审计、可恢复的工作流」。前端相应新增第四个模式开关「任务模式」：创建任务后展示每一步的状态、尝试次数和耗时；遇到写操作会弹出「批准并继续 / 拒绝 / 取消任务」按钮，刷新页面后也可凭任务 ID 查询与恢复。
+`/api/agent` 的 SSE 链路仍然是无状态的：连接断开，计划与工具证据就丢了。3.0 另加了一条**持久化任务 API**，把 Agent 从「一次聊天」升级为「可中断、可审计、可恢复的工作流」。前端相应新增第四个模式开关「任务模式」：创建任务后展示每一步的状态、尝试次数和耗时；遇到写操作会弹出「批准并继续 / 拒绝 / 取消任务」按钮。任务列表落库，刷新页面后顶部「最近任务」会列出历史任务，点开即可查看、审批或恢复。
 
 ```bash
 # 1) 创建任务。只读工具直接执行；需要审批的写工具停在 awaiting_approval
@@ -274,6 +274,9 @@ curl -s -X POST localhost:8100/api/agent/tasks \
 
 # 2) 查看任务。steps 里能看到每个工具的参数、状态、尝试次数、耗时
 curl -s localhost:8100/api/agent/tasks/<task_id>
+
+# 2.5) 最近任务列表（界面顶部「最近任务」的数据来源）
+curl -s "localhost:8100/api/agent/tasks?limit=10"
 
 # 3) 批准或拒绝。批准后从 pending 步骤继续，已完成步骤不会重跑
 curl -s -X POST localhost:8100/api/agent/tasks/<task_id>/approve \
@@ -439,6 +442,7 @@ docker run -p 8100:8100 -e RAG_API_KEY=sk-xxx knowledge-desk
 - `POST /api/chat` — SSE 流式问答
 - `POST /api/agent` — SSE 流式问答，生成前先规划并调用工具（单次、无状态）
 - `POST /api/agent/tasks` — 创建可恢复 Agent 任务；只读步骤直接执行，写操作停在 `awaiting_approval`
+- `GET /api/agent/tasks?limit=20` — 最近任务列表（可按 `workspace` 过滤），按更新时间倒序
 - `GET /api/agent/tasks/{id}` — 查询任务状态、计划、步骤、证据与答案
 - `POST /api/agent/tasks/{id}/approve` — 批准/拒绝待确认步骤并续跑（body `{"approved": true}`）
 - `POST /api/agent/tasks/{id}/resume` — 进程重启后恢复处于 `running` 的任务（已完成步骤不重跑）
@@ -460,7 +464,7 @@ MCP 不是 HTTP 端点：`cd backend && python3 -m app.mcp_server` 起一个 std
 ## 测试
 
 ```bash
-cd backend && pip install -r requirements.txt pytest httpx && python -m pytest tests -q   # 106 passed
+cd backend && pip install -r requirements.txt pytest httpx && python -m pytest tests -q   # 107 passed
 ```
 
 覆盖：切分边界、超长段硬切、短文本整段、索引进出、空文档报错、健康与状态、种子块与条目一一对齐、**可恢复任务**（7 条：只读任务完成并落库、写工具审批前不执行、批准后恢复且不重跑已完成步骤、拒绝不写入、瞬时异常重试一次、笔记写入幂等、API 审批/取消/404/409 全链路）、**持久化**（12 条：写入后重启仍在、零分块文档被 reconcile 清掉、向量 BLOB 往返精度、备份快照一致）、**升级迁移**（4 条：旧库自动补列且数据保留、结构版本写回、全新库与升级库结构一致、重复打开幂等）、**账号与权限**（8 条：登录/登出/会话过期、成员越权建库 403、不能删最后一个管理员、改密后旧会话失效）、**条款级抽取**（10 条：覆盖率区分可答与不可答、双问题合并、句尾不重复加句号）、SSE 事件顺序、同名 `request_id` 的流重放、无 `request_id` 时不缓存、上传删除、非法类型 415；拒答：低覆盖率返回统一拒答、工具结果不带分数不误判、阈值本身锁定；Agent 侧：`calc` 拒绝非算式输入、意图路由不瞎猜算术、重复调用被中断、全部工具失败退回收敛、未知工具不抛异常、来源意图的模式化匹配、`/api/agent` 事件顺序；MCP 侧：`initialize` 协议版本、四个工具的 JSON Schema、`tools/call` 走通一个真实工具、未知方法返回 -32601；指标侧：字段齐全、P95 不小于 P50、一次对话只计一次答题或拒答；一致性与多角色侧：`/api/chat`、`/api/agent`、`/api/team` 对同一题同判（0.128 全拒 / 0.961 全答两向都测）、四角色顺序与校验通过、超纲题改拒答、伪造引用 [9] 被校验判失败并整条换拒答；限流侧：窗口内第 3 次 429 且带 Retry-After、`/api/health` 不被限流；鉴权侧：无 token 401、Bearer 与 X-API-Token 均放行。

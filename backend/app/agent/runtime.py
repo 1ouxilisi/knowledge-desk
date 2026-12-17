@@ -171,6 +171,35 @@ class AgentTaskStore:
             "updated_at": task["updated_at"],
         }
 
+    def list_tasks(self, workspace_id: str, limit: int = 20) -> List[Dict[str, Any]]:
+        rows = self.db.query(
+            "SELECT t.id, t.workspace_id, t.question, t.planner, t.status, t.stopped, "
+            "t.answer, t.created_at, t.updated_at, "
+            "(SELECT COUNT(*) FROM agent_steps s WHERE s.task_id=t.id) AS total_steps, "
+            "(SELECT COUNT(*) FROM agent_steps s WHERE s.task_id=t.id AND s.status='done') AS done_steps, "
+            "(SELECT tool FROM agent_steps s WHERE s.task_id=t.id AND s.status='awaiting_approval' LIMIT 1) AS pending_tool "
+            "FROM agent_tasks t WHERE t.workspace_id=? "
+            "ORDER BY t.updated_at DESC, t.created_at DESC LIMIT ?",
+            (workspace_id, limit),
+        )
+        return [
+            {
+                "task_id": row["id"],
+                "workspace": row["workspace_id"],
+                "question": row["question"],
+                "planner": row["planner"],
+                "status": row["status"],
+                "stopped": row["stopped"],
+                "answer": row["answer"],
+                "total_steps": row["total_steps"],
+                "done_steps": row["done_steps"],
+                "pending_tool": row["pending_tool"] or "",
+                "created_at": row["created_at"],
+                "updated_at": row["updated_at"],
+            }
+            for row in rows
+        ]
+
     def generation_question(self, task_id: str) -> str:
         row = self.db.query_one(
             "SELECT generation_question FROM agent_tasks WHERE id=?", (task_id,)

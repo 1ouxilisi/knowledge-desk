@@ -203,3 +203,23 @@ def test_resume_running_task_recovers_after_crash(tmp_path) -> None:
     assert store.list_notes("")[0]["content"] == "崩溃恢复后只写一次"
     with pytest.raises(TaskConflict):
         restarted.resume(task_id, kb)
+
+
+def test_task_list_endpoint_returns_recent_tasks() -> None:
+    client = TestClient(app)
+    message = f"记一条笔记：列表接口测试 {time.time_ns()}"
+    created = client.post("/api/agent/tasks", json={"message": message}).json()
+    task_id = created["task_id"]
+
+    listing = client.get("/api/agent/tasks", params={"limit": 10})
+    assert listing.status_code == 200
+    items = listing.json()["items"]
+    row = next(item for item in items if item["task_id"] == task_id)
+    assert row["question"] == message
+    assert row["status"] == "awaiting_approval"
+    assert row["total_steps"] == 1
+    assert row["done_steps"] == 0
+    assert row["pending_tool"] == "save_note"
+
+    assert client.get("/api/agent/tasks", params={"limit": 0}).status_code == 422
+    assert client.get("/api/agent/tasks", params={"limit": 101}).status_code == 422

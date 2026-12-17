@@ -99,6 +99,21 @@ export type AgentTask = {
   updated_at: number;
 };
 
+export type AgentTaskSummary = {
+  task_id: string;
+  workspace: string;
+  question: string;
+  planner: string;
+  status: TaskStatus;
+  stopped: string;
+  answer: string;
+  total_steps: number;
+  done_steps: number;
+  pending_tool: string;
+  created_at: number;
+  updated_at: number;
+};
+
 export type TaskAction = "approve" | "reject" | "cancel" | "resume";
 
 export type Message = {
