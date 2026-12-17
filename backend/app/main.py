@@ -55,6 +55,7 @@ from .auth import ensure_bootstrap_admin, resolve_session
 from .config import settings
 from .db import Database, default_db_path
 from .followup import retrieval_query as rewrite_followup_query
+from .idempotency import IdempotencyStore, default_limit, default_ttl_seconds
 from .ingest import UnsupportedFile, parse_upload
 from .limits import LIMITER, client_key, token_from_env
 from .metrics import METRICS
@@ -384,21 +385,15 @@ def pick_store(workspace_id: Optional[str] = None):
     return store
 
 
-# Idempotency state. Bounded so a stream of distinct keys cannot grow without
-# limit; the oldest entries are evicted first, which is the right trade-off for
-# a retry window measured in seconds, not days.
-_IDEMPOTENCY_LIMIT = 128
-_idem_lock = threading.Lock()
-_idem_cache: "OrderedDict[str, List[Tuple[str, Dict[str, Any]]]]" = OrderedDict()
+# Completed streams are cached in memory and, in product mode, in SQLite so a
+# retry after a process restart still replays instead of re-running the model.
+_IDEM_LOCK = threading.Lock()
 _idem_inflight: Dict[str, threading.Event] = {}
-
-
-def _idem_store(request_id: str, events: List[Tuple[str, Dict[str, Any]]]) -> None:
-    with _idem_lock:
-        _idem_cache[request_id] = list(events)
-        _idem_cache.move_to_end(request_id)
-        while len(_idem_cache) > _IDEMPOTENCY_LIMIT:
-            _idem_cache.popitem(last=False)
+IDEMPOTENCY = IdempotencyStore(
+    None if EPHEMERAL else _database,
+    limit=default_limit(),
+    ttl_seconds=default_ttl_seconds(),
+)
 
 
 async def _claim_request(request_id: str) -> Optional[StreamingResponse]:
@@ -422,8 +417,8 @@ async def _claim_request(request_id: str) -> Optional[StreamingResponse]:
             headers={"Cache-Control": "no-cache", "X-Idempotent-Replay": "true"},
         )
 
-    with _idem_lock:
-        cached = _idem_cache.get(request_id)
+    with _IDEM_LOCK:
+        cached = IDEMPOTENCY.load(request_id)
         if cached is not None:
             return replay(cached)
         waiter = _idem_inflight.get(request_id)
@@ -436,8 +431,8 @@ async def _claim_request(request_id: str) -> Optional[StreamingResponse]:
         return None
 
     await asyncio.to_thread(waiter.wait, 60)
-    with _idem_lock:
-        cached = _idem_cache.get(request_id)
+    with _IDEM_LOCK:
+        cached = IDEMPOTENCY.load(request_id)
         if cached is not None:
             return replay(cached)
         # First attempt died without recording; take the key over.
@@ -665,8 +660,8 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
                 # Record before releasing waiters so a replay can never observe
                 # a released key with no cached stream behind it.
                 if request_id:
-                    _idem_store(request_id, recorded)
-                    with _idem_lock:
+                    IDEMPOTENCY.save(request_id, recorded)
+                    with _IDEM_LOCK:
                         settled = _idem_inflight.pop(request_id, None)
                     if settled is not None:
                         settled.set()
@@ -862,8 +857,8 @@ async def agent_chat(req: ChatRequest, request: Request) -> StreamingResponse:
                 emit("error", {"message": f"{type(exc).__name__}: {exc}"})
             finally:
                 if request_id:
-                    _idem_store(request_id, recorded)
-                    with _idem_lock:
+                    IDEMPOTENCY.save(request_id, recorded)
+                    with _IDEM_LOCK:
                         settled = _idem_inflight.pop(request_id, None)
                     if settled is not None:
                         settled.set()

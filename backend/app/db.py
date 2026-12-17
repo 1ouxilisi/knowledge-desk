@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 # A column definition that can be appended to an existing table. Every column
 # in _SCHEMA is written in exactly this shape (name, type, optional default),
@@ -121,6 +121,13 @@ CREATE TABLE IF NOT EXISTS user_daily_usage (
     PRIMARY KEY (user_id, day)
 );
 CREATE INDEX IF NOT EXISTS idx_user_daily_usage_day ON user_daily_usage(day);
+
+CREATE TABLE IF NOT EXISTS stream_idempotency (
+    request_id  TEXT PRIMARY KEY,
+    events_json TEXT NOT NULL,
+    created_at  REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_stream_idempotency_created ON stream_idempotency(created_at);
 
 CREATE TABLE IF NOT EXISTS workspace_members (
     workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,

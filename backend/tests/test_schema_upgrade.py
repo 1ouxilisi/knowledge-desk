@@ -59,6 +59,7 @@ def test_fresh_database_has_every_declared_column(tmp_path):
         "users": {"id", "email", "password_hash", "role", "created_at", "last_login_at"},
         "sessions": {"token", "user_id", "created_at", "expires_at"},
         "user_daily_usage": {"user_id", "day", "requests", "updated_at"},
+        "stream_idempotency": {"request_id", "events_json", "created_at"},
         "workspace_members": {"workspace_id", "user_id", "created_at"},
         "settings": {"key", "value"},
         "agent_tasks": {
@@ -127,4 +128,19 @@ def test_daily_usage_table_is_added_when_upgrading_from_v11(tmp_path):
     upgraded = Database(path)
     columns = {row[1] for row in upgraded.query("PRAGMA table_info(user_daily_usage)")}
     assert columns == {"user_id", "day", "requests", "updated_at"}
+    assert upgraded.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION
+
+
+def test_stream_idempotency_table_is_added_when_upgrading_from_v12(tmp_path):
+    path = tmp_path / "idem-upgrade.db"
+    db = Database(path)
+    conn = sqlite3.connect(path)
+    conn.execute("DROP TABLE stream_idempotency")
+    conn.execute("PRAGMA user_version=12")
+    conn.commit()
+    conn.close()
+
+    upgraded = Database(path)
+    columns = {row[1] for row in upgraded.query("PRAGMA table_info(stream_idempotency)")}
+    assert columns == {"request_id", "events_json", "created_at"}
     assert upgraded.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION
