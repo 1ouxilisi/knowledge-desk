@@ -34,6 +34,7 @@ type Props = {
   onEditNote: (noteId: string, content: string) => void;
   onDeleteNote: (noteId: string) => void;
   onRefreshTasks: () => void;
+  onCleanupFinished: () => void;
   onLoadMoreTasks: () => void;
   // 空库时不摆示例问题：那三条是讲 RAG 技术的，客户点了只会得到拒答，
   // 看起来像系统坏了。先等人上传东西。
@@ -108,6 +109,7 @@ export default function Chat({
   onEditNote,
   onDeleteNote,
   onRefreshTasks,
+  onCleanupFinished,
   onLoadMoreTasks,
   hasDocuments,
 }: Props) {
@@ -154,6 +156,7 @@ export default function Chat({
               onDeleteNote={onDeleteNote}
               exportHref={exportHref}
               onRefresh={onRefreshTasks}
+              onCleanupFinished={onCleanupFinished}
               onLoadMore={onLoadMoreTasks}
             />
           )}

@@ -379,6 +379,27 @@ export default function App() {
     }
   }, [authMode, workspaceId, refreshNotes, refreshPanel]);
 
+  const cleanupFinishedTasks = useCallback(async () => {
+    const terminal = ["completed", "cancelled", "failed"];
+    const status = terminal.includes(taskStatus) ? taskStatus : undefined;
+    const count = status
+      ? taskTotal
+      : terminal.reduce((sum, key) => sum + (taskCounts[key] ?? 0), 0);
+    if (count <= 0) return;
+    const label = status ? `${count} 个已结束任务` : `${count} 个已结束任务`;
+    if (!window.confirm(`清理当前筛选下的${label}？已保存笔记会保留，操作不可恢复。`)) return;
+    try {
+      const workspace = authMode === "ready" ? workspaceId ?? undefined : undefined;
+      await api.cleanupAgentTasks(workspace, {
+        status,
+        q: taskQuery.trim() || undefined,
+      });
+      refreshPanel();
+    } catch {
+      /* keep the panel as-is; refresh reconciles after transient errors */
+    }
+  }, [authMode, workspaceId, taskStatus, taskQuery, taskTotal, taskCounts, refreshPanel]);
+
   const deleteTask = useCallback(async (taskId: string) => {
     if (!window.confirm("删除这条任务记录？已保存的笔记会保留。")) return;
     try {
@@ -697,6 +718,7 @@ export default function App() {
               return `/api/agent/notes/export.csv${query ? `?${query}` : ""}`;
             })()}
             onRefreshTasks={refreshPanel}
+            onCleanupFinished={cleanupFinishedTasks}
             onLoadMoreTasks={loadMoreTasks}
             hasDocuments={authMode === "ready" ? docs.length > 0 : undefined}
           />

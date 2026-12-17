@@ -12,6 +12,7 @@ from app.agent.planner import Step
 from app.agent.runtime import (
     AgentTaskStore,
     TaskConflict,
+    TaskError,
     TaskRuntime,
     recover_running_tasks,
 )
@@ -1166,3 +1167,90 @@ def test_audit_anchor_missing_and_disabled_states(tmp_path, monkeypatch) -> None
     row = db.query_one("SELECT audit_anchor FROM agent_tasks WHERE id=?", (anchored["task_id"],))
     assert row["audit_anchor"] == ""
     assert "anchor" not in store.verify_events(anchored["task_id"])
+
+
+def test_cleanup_finished_tasks_is_scoped_and_preserves_notes(tmp_path) -> None:
+    db, store, kb, runtime = _runtime(tmp_path)
+    done = runtime.create(kb, "记一条笔记：清理时保留这个笔记")
+    runtime.approve(done["task_id"], kb, approved=True)
+    pending = runtime.create(kb, "记一条笔记：待审批保留")
+    cancelled = runtime.create(kb, "记一条笔记：取消后等待清理")
+    runtime.cancel(cancelled["task_id"])
+    running = runtime.create(kb, "知识库里有多少个片段")
+    db.execute("UPDATE agent_tasks SET status='running' WHERE id=?", (running["task_id"],))
+    other = runtime.create(kb, "记一条笔记：其他工作区", workspace_id="ws-other")
+    runtime.approve(other["task_id"], kb, approved=True)
+
+    deleted = store.delete_finished("")
+    assert deleted == 2
+    assert store.get(done["task_id"]) is None
+    assert store.get(cancelled["task_id"]) is None
+    assert store.get(pending["task_id"])["status"] == "awaiting_approval"
+    assert store.get(running["task_id"])["status"] == "running"
+    assert store.get(other["task_id"])["status"] == "completed"
+    notes = store.list_notes("")
+    assert len(notes) == 1 and "清理时保留这个笔记" in notes[0]["content"]
+    assert not notes[0]["source_question"]
+    with pytest.raises(TaskError):
+        store.delete_finished("", status="running")
+    assert store.delete_finished("ws-other", status="completed") == 1
+    assert store.delete_finished("") == 0
+
+
+def test_cleanup_tasks_api_respects_status_and_keyword() -> None:
+    client = TestClient(app)
+    workspace = f"cleanup-{int(time.time() * 1000)}"
+    token = f"清理接口{int(time.time() * 1000)}"
+    done = client.post(
+        "/api/agent/tasks",
+        json={"message": f"记一条笔记：{token} 已完成", "workspace": workspace},
+    ).json()
+    assert client.post(
+        f"/api/agent/tasks/{done['task_id']}/approve",
+        params={"workspace": workspace},
+        json={"approved": True},
+    ).status_code == 200
+    cancelled = client.post(
+        "/api/agent/tasks",
+        json={"message": f"记一条笔记：{token} 已取消", "workspace": workspace},
+    ).json()
+    assert client.post(
+        f"/api/agent/tasks/{cancelled['task_id']}/cancel"
+    ).status_code == 200
+    waiting = client.post(
+        "/api/agent/tasks",
+        json={"message": f"记一条笔记：{token} 待审批", "workspace": workspace},
+    ).json()
+    unrelated = client.post(
+        "/api/agent/tasks",
+        json={"message": "记一条笔记：另一个关键词", "workspace": workspace},
+    ).json()
+    assert client.post(
+        f"/api/agent/tasks/{unrelated['task_id']}/cancel"
+    ).status_code == 200
+    only_completed = client.post(
+        "/api/agent/tasks/cleanup",
+        params={"workspace": workspace, "status": "completed", "q": token},
+    )
+    assert only_completed.status_code == 200
+    assert only_completed.json() == {"deleted": 1, "workspace": workspace}
+    rest = client.get("/api/agent/tasks", params={"workspace": workspace, "q": token}).json()
+    assert {item["task_id"] for item in rest["items"]} == {
+        cancelled["task_id"], waiting["task_id"]
+    }
+    assert client.post(
+        "/api/agent/tasks/cleanup", params={"workspace": workspace, "status": "running"}
+    ).status_code == 422
+    rest_all = client.get("/api/agent/tasks", params={"workspace": workspace, "q": token}).json()
+    assert rest_all["total"] == 2
+    remaining_cleanup = client.post(
+        "/api/agent/tasks/cleanup", params={"workspace": workspace, "q": token}
+    )
+    assert remaining_cleanup.json()["deleted"] == 1
+    after = client.get("/api/agent/tasks", params={"workspace": workspace, "q": token}).json()
+    assert [item["task_id"] for item in after["items"]] == [waiting["task_id"]]
+    unrelated_list = client.get(
+        "/api/agent/tasks", params={"workspace": workspace, "q": "另一个关键词"}
+    ).json()
+    assert unrelated_list["total"] == 1
+    assert client.get("/api/agent/notes", params={"workspace": workspace}).json()["total"] >= 1

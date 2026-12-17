@@ -312,6 +312,30 @@ class AgentTaskStore:
     def delete(self, task_id: str) -> None:
         self.db.execute("DELETE FROM agent_tasks WHERE id=?", (task_id,))
 
+    def delete_finished(
+        self,
+        workspace_id: str,
+        status: str = "",
+        query: str = "",
+    ) -> int:
+        """Delete finished tasks in one workspace, optionally narrowed by status
+        and keyword. Notes are preserved; active tasks are never touched."""
+        terminal = ("completed", "cancelled", "failed")
+        if status and status not in terminal:
+            raise TaskError("只能清理已结束任务")
+        clause, params = self._task_filter(workspace_id, "", query)
+        if status:
+            clause += " AND t.status=?"
+            params.append(status)
+        else:
+            clause += " AND t.status IN (?,?,?)"
+            params.extend(terminal)
+        cur = self.db.execute(
+            f"DELETE FROM agent_tasks WHERE id IN (SELECT t.id FROM agent_tasks t{clause})",
+            tuple(params),
+        )
+        return int(cur.rowcount or 0)
+
     @staticmethod
     def _event_hash(
         task_id: str, at: float, event: str, detail: str, prev_hash: str

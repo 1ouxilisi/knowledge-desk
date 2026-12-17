@@ -23,6 +23,7 @@ type Props = {
   onDeleteNote: (noteId: string) => void;
   exportHref: string;
   onRefresh: () => void;
+  onCleanupFinished: () => void;
   onLoadMore: () => void;
 };
 
@@ -73,6 +74,7 @@ export default function TaskHistory({
   onDeleteNote,
   exportHref,
   onRefresh,
+  onCleanupFinished,
   onLoadMore,
 }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -82,6 +84,10 @@ export default function TaskHistory({
   if (items.length === 0 && notes.length === 0 && !hasActiveFilter && !hasActiveNoteFilter) return null;
 
   const totalCount = Math.max(total, items.length);
+  const terminalStatuses = ["completed", "cancelled", "failed"];
+  const cleanupCount = terminalStatuses.includes(statusFilter)
+    ? totalCount
+    : terminalStatuses.reduce((sum, key) => sum + (counts[key] ?? 0), 0);
   const noteTotalCount = Math.max(noteTotal, notes.length);
   const showTaskPanel = items.length > 0 || hasActiveFilter || totalCount > 0;
   const showNotesPanel = notes.length > 0 || hasActiveNoteFilter || noteTotalCount > 0;
@@ -95,11 +101,24 @@ export default function TaskHistory({
         <span className="font-mono text-[9px] text-ink-300">
           {items.length < totalCount ? `${items.length}/${totalCount} 条` : `${totalCount} 条`}
         </span>
+        {cleanupCount > 0 && (
+          <button
+            type="button"
+            onClick={onCleanupFinished}
+            title="清理当前筛选下已结束的任务，已保存笔记会保留"
+            className="ml-auto text-[10px] text-ink-400 hover:text-red-500"
+          >
+            清理已结束 ({cleanupCount})
+          </button>
+        )}
         <a
           href={exportHref}
           download="knowledge-desk-tasks.csv"
           title="导出当前筛选结果（CSV）"
-          className="ml-auto text-[10px] text-accent-600 hover:text-accent-500"
+          className={[
+            "text-[10px] text-accent-600 hover:text-accent-500",
+            cleanupCount > 0 ? "" : "ml-auto",
+          ].join(" ")}
         >
           导出 CSV
         </a>

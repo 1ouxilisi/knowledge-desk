@@ -139,6 +139,17 @@ export const api = {
       offset: number;
     }>(`/api/agent/tasks?${params.toString()}`);
   },
+  cleanupAgentTasks: (workspace?: string, filters?: { status?: string; q?: string }) => {
+    const params = new URLSearchParams();
+    if (workspace) params.set("workspace", workspace);
+    if (filters?.status) params.set("status", filters.status);
+    if (filters?.q) params.set("q", filters.q);
+    const suffix = params.toString();
+    return request<{ deleted: number; workspace: string }>(
+      `/api/agent/tasks/cleanup${suffix ? `?${suffix}` : ""}`,
+      { method: "POST" }
+    );
+  },
   getAgentTask: (taskId: string) => request<AgentTask>(`/api/agent/tasks/${taskId}`),
   verifyAgentTaskAudit: (taskId: string) =>
     request<AgentAuditChain>(`/api/agent/tasks/${taskId}/audit/verify`),

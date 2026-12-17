@@ -849,6 +849,23 @@ def list_agent_tasks(
     }
 
 
+@app.post("/api/agent/tasks/cleanup")
+def cleanup_agent_tasks(
+    workspace: Optional[str] = None,
+    status: Optional[Literal["completed", "cancelled", "failed"]] = None,
+    q: Optional[str] = Query(default=None, max_length=100),
+) -> Dict[str, Any]:
+    """Delete finished tasks in the current workspace/filter; notes stay."""
+    workspace_id = workspace or _default_workspace_id
+    try:
+        deleted = TASK_STORE.delete_finished(
+            workspace_id, status=status or "", query=q or ""
+        )
+    except TaskError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"deleted": deleted, "workspace": workspace_id}
+
+
 @app.get("/api/agent/tasks/export.csv")
 def export_agent_tasks_csv(
     workspace: Optional[str] = None,
