@@ -45,7 +45,7 @@ from .agent.runtime import (
     TaskRuntime,
     recover_running_tasks,
 )
-from .agent.task_report import render_task_report
+from .agent.task_report import render_task_report, render_tasks_csv
 from .auth import ensure_bootstrap_admin
 from .config import settings
 from .db import Database, default_db_path
@@ -846,6 +846,34 @@ def list_agent_tasks(
         "limit": limit,
         "offset": offset,
     }
+
+
+@app.get("/api/agent/tasks/export.csv")
+def export_agent_tasks_csv(
+    workspace: Optional[str] = None,
+    status: Optional[Literal[
+        "running", "awaiting_approval", "completed", "cancelled", "failed"
+    ]] = None,
+    q: Optional[str] = Query(default=None, max_length=100),
+) -> Response:
+    """Download the currently filtered task history as UTF-8 CSV with BOM."""
+    workspace_id = workspace or _default_workspace_id
+    limit = 5000
+    items = TASK_STORE.list_tasks(
+        workspace_id, limit, status=status or "", query=q or "", offset=0
+    )
+    total = TASK_STORE.count_tasks(workspace_id, status or "", q or "")
+    return Response(
+        content="\ufeff" + render_tasks_csv(items),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": (
+                'attachment; filename="knowledge-desk-tasks.csv"'
+            ),
+            "X-Task-Count": str(total),
+            "X-Task-Truncated": "true" if total > limit else "false",
+        },
+    )
 
 
 @app.get("/api/agent/tasks/{task_id}/audit/verify")

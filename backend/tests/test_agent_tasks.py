@@ -15,7 +15,7 @@ from app.agent.runtime import (
     TaskRuntime,
     recover_running_tasks,
 )
-from app.agent.task_report import render_task_report
+from app.agent.task_report import render_task_report, render_tasks_csv
 from app.db import Database
 from app.main import app
 from app.rag.llm import MockProvider
@@ -815,3 +815,71 @@ def test_task_list_offset_pagination_and_filtered_total() -> None:
     assert client.get(
         "/api/agent/tasks", params={"offset": 10001}
     ).status_code == 422
+
+
+def test_task_csv_export_escapes_formulas_and_respects_filters() -> None:
+    import csv
+    import io
+
+    client = TestClient(app)
+    token = f"导出{int(time.time() * 1000)}"
+    done = client.post(
+        "/api/agent/tasks", json={"message": f"记一条笔记：{token} 完成"}
+    ).json()
+    assert client.post(
+        f"/api/agent/tasks/{done['task_id']}/approve", json={"approved": True}
+    ).status_code == 200
+    pending = client.post(
+        "/api/agent/tasks", json={"message": f"记一条笔记：{token} 待审批"}
+    ).json()
+    response = client.get("/api/agent/tasks/export.csv", params={"q": token})
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/csv")
+    assert "attachment" in response.headers["content-disposition"]
+    assert response.headers["x-task-count"] == "2"
+    assert response.headers["x-task-truncated"] == "false"
+    assert response.content.startswith(b"\xef\xbb\xbf")
+    rows = list(csv.DictReader(io.StringIO(response.content.decode("utf-8-sig"))))
+    assert [row["task_id"] for row in rows] == [pending["task_id"], done["task_id"]]
+    assert rows[0]["status"] == "awaiting_approval"
+    assert rows[0]["pending_tool"] == "save_note"
+    assert rows[1]["status"] == "completed" and rows[1]["steps_done"] == rows[1]["steps_total"]
+    assert rows[1]["question"].endswith("完成")
+    assert "UTC" in rows[1]["created_at"]
+    only_pending = client.get(
+        "/api/agent/tasks/export.csv",
+        params={"q": token, "status": "awaiting_approval"},
+    )
+    assert only_pending.headers["x-task-count"] == "1"
+    filtered_rows = list(csv.DictReader(io.StringIO(only_pending.content.decode("utf-8-sig"))))
+    assert [row["task_id"] for row in filtered_rows] == [pending["task_id"]]
+    empty = client.get("/api/agent/tasks/export.csv", params={"q": token, "status": "cancelled"})
+    assert empty.headers["x-task-count"] == "0"
+    assert len(list(csv.DictReader(io.StringIO(empty.content.decode("utf-8-sig"))))) == 0
+    assert client.get("/api/agent/tasks/export.csv", params={"q": "x" * 101}).status_code == 422
+    assert client.get("/api/agent/tasks/export.csv", params={"status": "bogus"}).status_code == 422
+
+
+def test_task_csv_export_neutralizes_spreadsheet_formulas() -> None:
+    import csv
+    import io
+
+    text = render_tasks_csv([{
+        "task_id": "t-1",
+        "workspace": "default",
+        "status": "completed",
+        "question": "=HYPERLINK(\"http://evil\",\"点我\")",
+        "planner": "rule",
+        "done_steps": 1,
+        "total_steps": 1,
+        "pending_tool": "",
+        "rerun_of": "",
+        "created_at": 1700000000,
+        "updated_at": 1700000001,
+        "answer": "+SUM(1,1) 与\n第二行",
+    }])
+    rows = list(csv.DictReader(io.StringIO(text)))
+    assert rows[0]["question"].startswith("'=HYPERLINK")
+    assert rows[0]["answer"].startswith("'+SUM")
+    assert "\n第二行" in rows[0]["answer"]
+    assert rows[0]["created_at"] == "2023-11-14 22:13:20 UTC"

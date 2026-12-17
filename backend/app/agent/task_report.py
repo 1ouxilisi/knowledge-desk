@@ -7,6 +7,8 @@ agent did. It contains no secrets: only fields already returned by the task API.
 
 from __future__ import annotations
 
+import csv
+import io
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -171,3 +173,50 @@ def render_task_report(task: Dict[str, Any], generated_at: Optional[float] = Non
         lines.append("（没有审计事件）")
     lines.append("")
     return "\n".join(lines)
+
+
+_CSV_COLUMNS = [
+    "task_id",
+    "workspace",
+    "status",
+    "question",
+    "planner",
+    "steps_done",
+    "steps_total",
+    "pending_tool",
+    "rerun_of",
+    "created_at",
+    "updated_at",
+    "answer",
+]
+
+
+def _csv_safe(value: Any) -> str:
+    """Keep spreadsheet cells as text even if they start like a formula."""
+    text = str(value if value is not None else "").replace("\r\n", "\n").replace("\r", "\n")
+    if text[:1] in {"=", "+", "-", "@", "\t"}:
+        return "'" + text
+    return text
+
+
+def render_tasks_csv(items: List[Dict[str, Any]]) -> str:
+    """Render filtered task summaries as spreadsheet-friendly UTF-8 CSV text."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\r\n")
+    writer.writerow(_CSV_COLUMNS)
+    for item in items:
+        writer.writerow([
+            _csv_safe(item.get("task_id", "")),
+            _csv_safe(item.get("workspace", "")),
+            _csv_safe(item.get("status", "")),
+            _csv_safe(item.get("question", "")),
+            _csv_safe(item.get("planner", "")),
+            int(item.get("done_steps", 0) or 0),
+            int(item.get("total_steps", 0) or 0),
+            _csv_safe(item.get("pending_tool", "")),
+            _csv_safe(item.get("rerun_of", "")),
+            _csv_safe(_when(item.get("created_at"))),
+            _csv_safe(_when(item.get("updated_at"))),
+            _csv_safe(item.get("answer", "")),
+        ])
+    return buffer.getvalue()

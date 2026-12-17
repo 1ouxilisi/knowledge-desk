@@ -602,6 +602,14 @@ export default function App() {
             onDeleteTask={deleteTask}
             onEditNote={editNote}
             onDeleteNote={deleteNote}
+            exportHref={(() => {
+              const params = new URLSearchParams();
+              if (authMode === "ready" && workspaceId) params.set("workspace", workspaceId);
+              if (taskStatus !== "all") params.set("status", taskStatus);
+              if (taskQuery.trim()) params.set("q", taskQuery.trim());
+              const query = params.toString();
+              return `/api/agent/tasks/export.csv${query ? `?${query}` : ""}`;
+            })()}
             onRefreshTasks={refreshTasks}
             onLoadMoreTasks={loadMoreTasks}
             hasDocuments={authMode === "ready" ? docs.length > 0 : undefined}

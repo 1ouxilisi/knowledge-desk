@@ -14,6 +14,7 @@ type Props = {
   onDelete: (taskId: string) => void;
   onEditNote: (noteId: string, content: string) => void;
   onDeleteNote: (noteId: string) => void;
+  exportHref: string;
   onRefresh: () => void;
   onLoadMore: () => void;
 };
@@ -56,6 +57,7 @@ export default function TaskHistory({
   onDelete,
   onEditNote,
   onDeleteNote,
+  exportHref,
   onRefresh,
   onLoadMore,
 }: Props) {
@@ -76,10 +78,18 @@ export default function TaskHistory({
         <span className="font-mono text-[9px] text-ink-300">
           {items.length < totalCount ? `${items.length}/${totalCount} 条` : `${totalCount} 条`}
         </span>
+        <a
+          href={exportHref}
+          download="knowledge-desk-tasks.csv"
+          title="导出当前筛选结果（CSV）"
+          className="ml-auto text-[10px] text-accent-600 hover:text-accent-500"
+        >
+          导出 CSV
+        </a>
         <button
           type="button"
           onClick={onRefresh}
-          className="ml-auto text-[10px] text-ink-400 hover:text-ink-600"
+          className="text-[10px] text-ink-400 hover:text-ink-600"
         >
           刷新
         </button>
