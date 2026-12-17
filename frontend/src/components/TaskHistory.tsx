@@ -1,7 +1,8 @@
-import type { AgentTaskSummary } from "../lib/types";
+import type { AgentNote, AgentTaskSummary } from "../lib/types";
 
 type Props = {
   items: AgentTaskSummary[];
+  notes: AgentNote[];
   onOpen: (taskId: string) => void;
   onRefresh: () => void;
 };
@@ -31,10 +32,12 @@ function formatTime(seconds: number): string {
   });
 }
 
-export default function TaskHistory({ items, onOpen, onRefresh }: Props) {
-  if (items.length === 0) return null;
+export default function TaskHistory({ items, notes, onOpen, onRefresh }: Props) {
+  if (items.length === 0 && notes.length === 0) return null;
   return (
-    <div className="mb-4 rounded-xl border border-slate-200/80 bg-white px-3 py-2.5">
+    <div className="mb-4 grid gap-3 md:grid-cols-2">
+      {items.length > 0 && (
+      <div className="rounded-xl border border-slate-200/80 bg-white px-3 py-2.5">
       <div className="flex items-center gap-2">
         <span className="text-[11px] font-medium text-ink-600">最近任务</span>
         <span className="font-mono text-[9px] text-ink-300">{items.length} 条</span>
@@ -75,6 +78,33 @@ export default function TaskHistory({ items, onOpen, onRefresh }: Props) {
           </button>
         ))}
       </div>
+      </div>
+      )}
+
+      {notes.length > 0 && (
+        <div className="rounded-xl border border-slate-200/80 bg-white px-3 py-2.5">
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] font-medium text-ink-600">已保存笔记</span>
+            <span className="font-mono text-[9px] text-ink-300">{notes.length} 条</span>
+          </div>
+          <div className="mt-2 flex max-h-[180px] flex-col gap-1.5 overflow-y-auto">
+            {notes.slice(0, 8).map((note) => (
+              <div
+                key={note.id}
+                className="rounded-lg border border-slate-100 bg-slate-50/60 px-2.5 py-1.5"
+              >
+                <p className="whitespace-pre-wrap text-[11px] leading-relaxed text-ink-700">
+                  {note.content}
+                </p>
+                <div className="mt-1 flex items-center gap-2 font-mono text-[9px] text-ink-300">
+                  <span>{note.id}</span>
+                  <span className="ml-auto">{formatTime(note.created_at)}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

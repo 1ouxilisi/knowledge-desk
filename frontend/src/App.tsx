@@ -8,6 +8,7 @@ import { api, type SessionUser, type Workspace } from "./lib/api";
 import { streamChat } from "./lib/sse";
 import { fetchTeam } from "./lib/team";
 import type {
+  AgentNote,
   AgentTask,
   AgentTaskSummary,
   ChatMode,
@@ -76,6 +77,7 @@ export default function App() {
 
   const [streaming, setStreaming] = useState(false);
   const [taskHistory, setTaskHistory] = useState<AgentTaskSummary[]>([]);
+  const [notes, setNotes] = useState<AgentNote[]>([]);
   const [mode, setMode] = useState<ChatMode>("fast");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const abortRef = useRef<(() => void) | null>(null);
@@ -160,8 +162,12 @@ export default function App() {
   const refreshTasks = useCallback(async () => {
     try {
       const workspace = authMode === "ready" ? workspaceId ?? undefined : undefined;
-      const payload = await api.listAgentTasks(workspace);
-      setTaskHistory(payload.items);
+      const [taskPayload, notePayload] = await Promise.all([
+        api.listAgentTasks(workspace),
+        api.listAgentNotes(workspace),
+      ]);
+      setTaskHistory(taskPayload.items);
+      setNotes(notePayload.items);
     } catch {
       /* task history is auxiliary; keep the chat usable if it fails */
     }
@@ -494,6 +500,7 @@ export default function App() {
             onStop={stop}
             onTaskAction={actOnTask}
             taskHistory={taskHistory}
+            notes={notes}
             onOpenTask={openTask}
             onRefreshTasks={refreshTasks}
             hasDocuments={authMode === "ready" ? docs.length > 0 : undefined}

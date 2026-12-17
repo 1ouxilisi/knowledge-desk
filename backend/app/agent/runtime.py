@@ -202,6 +202,15 @@ class AgentTaskStore:
             for row in rows
         ]
 
+    def status_counts(self) -> Dict[str, int]:
+        counts = {
+            "running": 0, "awaiting_approval": 0,
+            "completed": 0, "cancelled": 0, "failed": 0,
+        }
+        for row in self.db.query("SELECT status, COUNT(*) AS n FROM agent_tasks GROUP BY status"):
+            counts[str(row["status"])] = int(row["n"])
+        return counts
+
     def find_by_request_id(self, workspace_id: str, request_id: str) -> Optional[str]:
         if not request_id:
             return None
@@ -446,6 +455,11 @@ class TaskRuntime:
         stopped = task["stopped"]
 
         for row in steps:
+            fresh = self.store.get(task_id)
+            if fresh is None:
+                raise TaskNotFound("任务不存在")
+            if fresh["status"] in TERMINAL_STATUSES:
+                return fresh
             idx = row["idx"]
             step = _step_view(row)
             if step["status"] == "done":
@@ -502,6 +516,9 @@ class TaskRuntime:
             ok = self._execute_step(task_id, idx, tools, step, contexts)
             if not ok:
                 continue
+            fresh = self.store.get(task_id)
+            if fresh is not None and fresh["status"] in TERMINAL_STATUSES:
+                return fresh
             self.store.update_task(task_id, pending_index=idx + 1)
 
         task = self.store.get(task_id)
@@ -534,6 +551,11 @@ class TaskRuntime:
             )
             return self.store.get(task_id)  # type: ignore[return-value]
 
+        fresh = self.store.get(task_id)
+        if fresh is None:
+            raise TaskNotFound("任务不存在")
+        if fresh["status"] in TERMINAL_STATUSES:
+            return fresh
         self.store.update_task(
             task_id, status="completed",
             stopped=stopped if stopped in {"repeat", "fallback_search"} else "completed",

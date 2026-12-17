@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { AgentTaskSummary, ChatMode, Message, TaskAction } from "../lib/types";
+import type { AgentNote, AgentTaskSummary, ChatMode, Message, TaskAction } from "../lib/types";
 import MessageBubble from "./MessageBubble";
 import TaskHistory from "./TaskHistory";
 
@@ -13,6 +13,7 @@ type Props = {
   onStop: () => void;
   onTaskAction: (messageId: string, taskId: string, action: TaskAction) => void;
   taskHistory: AgentTaskSummary[];
+  notes: AgentNote[];
   onOpenTask: (taskId: string) => void;
   onRefreshTasks: () => void;
   // 空库时不摆示例问题：那三条是讲 RAG 技术的，客户点了只会得到拒答，
@@ -67,6 +68,7 @@ export default function Chat({
   onStop,
   onTaskAction,
   taskHistory,
+  notes,
   onOpenTask,
   onRefreshTasks,
   hasDocuments,
@@ -94,6 +96,7 @@ export default function Chat({
           {mode === "task" && (
             <TaskHistory
               items={taskHistory}
+              notes={notes}
               onOpen={onOpenTask}
               onRefresh={onRefreshTasks}
             />

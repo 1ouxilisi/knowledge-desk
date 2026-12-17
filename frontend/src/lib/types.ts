@@ -115,6 +115,13 @@ export type AgentTaskSummary = {
   updated_at: number;
 };
 
+export type AgentNote = {
+  id: string;
+  content: string;
+  task_id: string;
+  created_at: number;
+};
+
 export type TaskAction = "approve" | "reject" | "cancel" | "resume";
 
 export type Message = {

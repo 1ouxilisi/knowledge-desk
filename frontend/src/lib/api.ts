@@ -1,6 +1,6 @@
 /** One place for every admin call, so error handling cannot drift per screen. */
 
-import type { AgentTask, AgentTaskSummary } from "./types";
+import type { AgentNote, AgentTask, AgentTaskSummary } from "./types";
 
 export type SessionUser = { id: string; email: string; role: "admin" | "member" };
 
@@ -124,6 +124,12 @@ export const api = {
     return request<{ items: AgentTaskSummary[] }>(`/api/agent/tasks?${params.toString()}`);
   },
   getAgentTask: (taskId: string) => request<AgentTask>(`/api/agent/tasks/${taskId}`),
+  listAgentNotes: (workspace?: string) => {
+    const params = new URLSearchParams();
+    if (workspace) params.set("workspace", workspace);
+    const suffix = params.toString();
+    return request<{ items: AgentNote[] }>(`/api/agent/notes${suffix ? `?${suffix}` : ""}`);
+  },
   createAgentTask: (payload: {
     message: string;
     history?: Array<{ role: string; content: string }>;

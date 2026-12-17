@@ -145,12 +145,15 @@ def test_note_write_is_idempotent(tmp_path) -> None:
 def test_task_api_approval_and_cancel_flow() -> None:
     client = TestClient(app)
     message = f"记一条笔记：API 审批测试 {time.time_ns()}"
+    before_metrics = client.get("/api/metrics").json()["agent_tasks"]
 
     created = client.post("/api/agent/tasks", json={"message": message})
     assert created.status_code == 200, created.text
     task = created.json()
     assert task["status"] == "awaiting_approval"
     assert task["pending"]["tool"] == "save_note"
+    awaiting_metrics = client.get("/api/metrics").json()["agent_tasks"]
+    assert awaiting_metrics["awaiting_approval"] == before_metrics["awaiting_approval"] + 1
 
     fetched = client.get(f"/api/agent/tasks/{task['task_id']}")
     assert fetched.status_code == 200
@@ -161,6 +164,9 @@ def test_task_api_approval_and_cancel_flow() -> None:
     )
     assert approved.status_code == 200
     assert approved.json()["status"] == "completed"
+    done_metrics = client.get("/api/metrics").json()["agent_tasks"]
+    assert done_metrics["completed"] == awaiting_metrics["completed"] + 1
+    assert done_metrics["awaiting_approval"] == before_metrics["awaiting_approval"]
 
     notes = client.get("/api/agent/notes").json()["items"]
     assert any(item["content"] == message.split("：", 1)[1] for item in notes)
@@ -248,3 +254,41 @@ def test_task_create_is_idempotent_by_request_id() -> None:
         json={"message": "记一条笔记：幂等创建", "request_id": rid + "-2"},
     ).json()
     assert other["task_id"] != one["task_id"]
+
+
+def test_cancel_while_running_stops_before_next_step(tmp_path, monkeypatch) -> None:
+    _db, store, kb, runtime = _runtime(tmp_path)
+    monkeypatch.setattr(
+        runtime_mod, "plan",
+        lambda *_: (
+            [
+                Step(tool="calc", args={"expression": "2+2"}, why="先算"),
+                Step(tool="doc_stats", args={}, why="再统计"),
+            ],
+            "rule",
+        ),
+    )
+    created: dict[str, str] = {}
+    original_create = store.create
+
+    def capture_create(task_id, *args, **kwargs):
+        created["task_id"] = task_id
+        return original_create(task_id, *args, **kwargs)
+
+    monkeypatch.setattr(store, "create", capture_create)
+    calls: list[str] = []
+    original_run_tool = runtime_mod.run_tool
+
+    def cancel_mid_run(tools, name, args):
+        calls.append(name)
+        if name == "calc":
+            runtime.cancel(created["task_id"])
+        return original_run_tool(tools, name, args)
+
+    monkeypatch.setattr(runtime_mod, "run_tool", cancel_mid_run)
+
+    task = runtime.create(kb, "先算 2+2 再统计")
+    assert calls == ["calc"], "取消后不应继续执行后续步骤"
+    assert task["status"] == "cancelled"
+    assert task["steps"][0]["status"] == "done"
+    assert task["steps"][1]["status"] == "pending"

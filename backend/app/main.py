@@ -325,7 +325,9 @@ def metrics() -> Dict[str, Any]:
     synthetic; anything here is real traffic, and before this goes public there
     is none.
     """
-    return METRICS.snapshot()
+    payload = METRICS.snapshot()
+    payload["agent_tasks"] = TASK_STORE.status_counts()
+    return payload
 
 
 @app.get("/api/status")
@@ -777,7 +779,6 @@ def create_agent_task(req: ChatRequest) -> Dict[str, Any]:
         )
     except TaskError as exc:
         raise HTTPException(400, str(exc)) from exc
-    METRICS.task_created(task["status"])
     return task
 
 
