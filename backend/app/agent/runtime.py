@@ -211,6 +211,9 @@ class AgentTaskStore:
             counts[str(row["status"])] = int(row["n"])
         return counts
 
+    def delete(self, task_id: str) -> None:
+        self.db.execute("DELETE FROM agent_tasks WHERE id=?", (task_id,))
+
     def find_by_request_id(self, workspace_id: str, request_id: str) -> Optional[str]:
         if not request_id:
             return None
@@ -365,6 +368,34 @@ class TaskRuntime:
                 task_id, status="cancelled", stopped="approval_rejected", pending_index=idx,
             )
             return self.store.get(task_id)  # type: ignore[return-value]
+
+    def retry(self, task_id: str, kb: KnowledgeStore) -> Dict[str, Any]:
+        """Re-run a failed task, resetting only its failed steps."""
+        with self._lock_for(task_id):
+            task = self.store.get(task_id)
+            if task is None:
+                raise TaskNotFound("任务不存在")
+            if task["status"] != "failed":
+                raise TaskConflict(f"只有失败任务可以重试，当前状态是 {task['status']}")
+            for row in self.store._steps(task_id):
+                if row["status"] in {"failed", "retrying"}:
+                    self.store.update_step(
+                        task_id, row["idx"], status="pending", attempts=0,
+                        summary="等待重试", error="",
+                    )
+            self.store.update_task(task_id, status="running", stopped="", error="")
+            return self._advance_locked(task_id, kb)
+
+    def delete(self, task_id: str) -> Dict[str, Any]:
+        """Delete a terminal task; steps cascade, saved notes are kept."""
+        with self._lock_for(task_id):
+            task = self.store.get(task_id)
+            if task is None:
+                raise TaskNotFound("任务不存在")
+            if task["status"] not in TERMINAL_STATUSES:
+                raise TaskConflict(f"任务尚未结束：{task['status']}")
+            self.store.delete(task_id)
+            return {"deleted": task_id}
 
     def cancel(self, task_id: str) -> Dict[str, Any]:
         with self._lock_for(task_id):

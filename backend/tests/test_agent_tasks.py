@@ -292,3 +292,49 @@ def test_cancel_while_running_stops_before_next_step(tmp_path, monkeypatch) -> N
     assert task["status"] == "cancelled"
     assert task["steps"][0]["status"] == "done"
     assert task["steps"][1]["status"] == "pending"
+
+
+def test_retry_failed_task_only_reruns_failed_generation(tmp_path) -> None:
+    db, store, kb, _runtime_obj = _runtime(tmp_path)
+    calls = {"generate": 0}
+
+    class FlakyProvider(MockProvider):
+        def generate(self, question, contexts):
+            calls["generate"] += 1
+            if calls["generate"] == 1:
+                raise RuntimeError("temporary provider outage")
+            return super().generate(question, contexts)
+
+    runtime = TaskRuntime(store, FlakyProvider())
+    task = runtime.create(kb, "知识库里有多少个片段")
+    assert task["status"] == "failed"
+    assert "temporary provider outage" in task["error"]
+    assert task["steps"][0]["status"] == "done"
+
+    retried = runtime.retry(task["task_id"], kb)
+    assert retried["status"] == "completed"
+    assert retried["steps"][0]["attempts"] == 1, "已完成步骤不应重跑"
+    assert calls["generate"] == 2
+
+
+def test_retry_and_delete_task_api_guards() -> None:
+    client = TestClient(app)
+    awaiting_task = client.post(
+        "/api/agent/tasks",
+        json={"message": "记一条笔记：重试与删除保护"},
+    ).json()
+    task_id = awaiting_task["task_id"]
+
+    assert client.post(f"/api/agent/tasks/{task_id}/retry").status_code == 409
+    assert client.delete(f"/api/agent/tasks/{task_id}").status_code == 409
+
+    completed = client.post(
+        f"/api/agent/tasks/{task_id}/approve", json={"approved": True}
+    ).json()
+    assert completed["status"] == "completed"
+    assert client.post(f"/api/agent/tasks/{task_id}/retry").status_code == 409
+    deleted = client.delete(f"/api/agent/tasks/{task_id}")
+    assert deleted.status_code == 200
+    assert deleted.json()["deleted"] == task_id
+    assert client.get(f"/api/agent/tasks/{task_id}").status_code == 404
+    assert client.delete(f"/api/agent/tasks/{task_id}").status_code == 404

@@ -203,6 +203,8 @@ export default function App() {
             ? await api.approveAgentTask(taskId, false)
             : action === "cancel"
             ? await api.cancelAgentTask(taskId)
+            : action === "retry"
+            ? await api.retryAgentTask(taskId)
             : await api.resumeAgentTask(taskId);
         patch(messageId, (item) => ({
           ...item,
@@ -245,6 +247,30 @@ export default function App() {
     },
     [messages, patch]
   );
+
+  const deleteTask = useCallback(async (taskId: string) => {
+    if (!window.confirm("删除这条任务记录？已保存的笔记会保留。")) return;
+    try {
+      await api.deleteAgentTask(taskId);
+      setTaskHistory((prev) => prev.filter((item) => item.task_id !== taskId));
+      setMessages((prev) => {
+        const index = prev.findIndex((item) => item.task?.task_id === taskId);
+        if (index < 0) return prev;
+        const next = [...prev];
+        const removed = next.splice(index, 1)[0];
+        if (
+          index > 0 &&
+          next[index - 1]?.role === "user" &&
+          next[index - 1].content === removed.task?.question
+        ) {
+          next.splice(index - 1, 1);
+        }
+        return next;
+      });
+    } catch {
+      /* stale or already deleted: refresh will reconcile */
+    }
+  }, []);
 
   const send = useCallback(
     (text: string) => {
@@ -502,6 +528,7 @@ export default function App() {
             taskHistory={taskHistory}
             notes={notes}
             onOpenTask={openTask}
+            onDeleteTask={deleteTask}
             onRefreshTasks={refreshTasks}
             hasDocuments={authMode === "ready" ? docs.length > 0 : undefined}
           />

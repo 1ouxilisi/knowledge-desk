@@ -15,6 +15,7 @@ type Props = {
   taskHistory: AgentTaskSummary[];
   notes: AgentNote[];
   onOpenTask: (taskId: string) => void;
+  onDeleteTask: (taskId: string) => void;
   onRefreshTasks: () => void;
   // 空库时不摆示例问题：那三条是讲 RAG 技术的，客户点了只会得到拒答，
   // 看起来像系统坏了。先等人上传东西。
@@ -70,6 +71,7 @@ export default function Chat({
   taskHistory,
   notes,
   onOpenTask,
+  onDeleteTask,
   onRefreshTasks,
   hasDocuments,
 }: Props) {
@@ -98,6 +100,7 @@ export default function Chat({
               items={taskHistory}
               notes={notes}
               onOpen={onOpenTask}
+              onDelete={onDeleteTask}
               onRefresh={onRefreshTasks}
             />
           )}

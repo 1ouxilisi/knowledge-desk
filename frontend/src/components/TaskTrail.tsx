@@ -165,6 +165,19 @@ export default function TaskTrail({ task, busy, onAction }: Props) {
         </div>
       )}
 
+      {task.status === "failed" && (
+        <div className="mt-2 flex items-center gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onAction("retry")}
+            className="rounded-lg bg-accent-500 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-accent-600 disabled:opacity-50"
+          >
+            重试任务
+          </button>
+        </div>
+      )}
+
       {task.status === "running" && (
         <div className="mt-2 flex items-center gap-2">
           <button

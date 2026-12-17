@@ -122,7 +122,7 @@ export type AgentNote = {
   created_at: number;
 };
 
-export type TaskAction = "approve" | "reject" | "cancel" | "resume";
+export type TaskAction = "approve" | "reject" | "cancel" | "resume" | "retry";
 
 export type Message = {
   id: string;

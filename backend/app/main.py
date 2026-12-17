@@ -824,6 +824,31 @@ def resume_agent_task(task_id: str) -> Dict[str, Any]:
         raise HTTPException(400, str(exc)) from exc
 
 
+@app.post("/api/agent/tasks/{task_id}/retry")
+def retry_agent_task(task_id: str) -> Dict[str, Any]:
+    """Reset failed steps of a failed task and run it again."""
+    kb = pick_store(_task_or_404(task_id)["workspace"])
+    try:
+        return AGENT_TASKS.retry(task_id, kb)
+    except TaskNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except TaskConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except TaskError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.delete("/api/agent/tasks/{task_id}")
+def delete_agent_task(task_id: str) -> Dict[str, Any]:
+    """Delete a finished task; notes created by it remain."""
+    try:
+        return AGENT_TASKS.delete(task_id)
+    except TaskNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except TaskConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
 @app.post("/api/agent/tasks/{task_id}/cancel")
 def cancel_agent_task(task_id: str) -> Dict[str, Any]:
     try:

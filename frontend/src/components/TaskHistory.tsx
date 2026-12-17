@@ -4,6 +4,7 @@ type Props = {
   items: AgentTaskSummary[];
   notes: AgentNote[];
   onOpen: (taskId: string) => void;
+  onDelete: (taskId: string) => void;
   onRefresh: () => void;
 };
 
@@ -32,7 +33,7 @@ function formatTime(seconds: number): string {
   });
 }
 
-export default function TaskHistory({ items, notes, onOpen, onRefresh }: Props) {
+export default function TaskHistory({ items, notes, onOpen, onDelete, onRefresh }: Props) {
   if (items.length === 0 && notes.length === 0) return null;
   return (
     <div className="mb-4 grid gap-3 md:grid-cols-2">
@@ -51,31 +52,41 @@ export default function TaskHistory({ items, notes, onOpen, onRefresh }: Props) 
       </div>
       <div className="mt-2 flex flex-col divide-y divide-slate-100">
         {items.slice(0, 8).map((item) => (
-          <button
-            key={item.task_id}
-            type="button"
-            onClick={() => onOpen(item.task_id)}
-            className="flex w-full items-center gap-2 py-1.5 text-left transition-colors hover:bg-slate-50"
-          >
-            <span
-              className={[
-                "shrink-0 rounded px-1.5 py-px text-[9px] font-medium",
-                STATUS_TONE[item.status] ?? "bg-slate-100 text-ink-500",
-              ].join(" ")}
+          <div key={item.task_id} className="flex items-center gap-2 py-1.5">
+            <button
+              type="button"
+              onClick={() => onOpen(item.task_id)}
+              className="flex min-w-0 flex-1 items-center gap-2 text-left transition-colors hover:bg-slate-50"
             >
-              {STATUS_LABEL[item.status] ?? item.status}
-            </span>
-            <span className="min-w-0 flex-1 truncate text-[11px] text-ink-700">
-              {item.question}
-            </span>
-            <span className="hidden shrink-0 font-mono text-[9px] text-ink-300 sm:inline">
-              {item.done_steps}/{item.total_steps} 步
-            </span>
-            <span className="shrink-0 font-mono text-[9px] text-ink-300">
-              {formatTime(item.updated_at)}
-            </span>
-            <span className="shrink-0 text-[10px] text-accent-600">打开</span>
-          </button>
+              <span
+                className={[
+                  "shrink-0 rounded px-1.5 py-px text-[9px] font-medium",
+                  STATUS_TONE[item.status] ?? "bg-slate-100 text-ink-500",
+                ].join(" ")}
+              >
+                {STATUS_LABEL[item.status] ?? item.status}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-[11px] text-ink-700">
+                {item.question}
+              </span>
+              <span className="hidden shrink-0 font-mono text-[9px] text-ink-300 sm:inline">
+                {item.done_steps}/{item.total_steps} 步
+              </span>
+              <span className="shrink-0 font-mono text-[9px] text-ink-300">
+                {formatTime(item.updated_at)}
+              </span>
+              <span className="shrink-0 text-[10px] text-accent-600">打开</span>
+            </button>
+            {["completed", "cancelled", "failed"].includes(item.status) && (
+              <button
+                type="button"
+                onClick={() => onDelete(item.task_id)}
+                className="shrink-0 text-[10px] text-ink-300 hover:text-red-500"
+              >
+                删除
+              </button>
+            )}
+          </div>
         ))}
       </div>
       </div>

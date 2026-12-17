@@ -149,4 +149,8 @@ export const api = {
     request<AgentTask>(`/api/agent/tasks/${taskId}/resume`, { method: "POST" }),
   cancelAgentTask: (taskId: string) =>
     request<AgentTask>(`/api/agent/tasks/${taskId}/cancel`, { method: "POST" }),
+  retryAgentTask: (taskId: string) =>
+    request<AgentTask>(`/api/agent/tasks/${taskId}/retry`, { method: "POST" }),
+  deleteAgentTask: (taskId: string) =>
+    request<{ deleted: string }>(`/api/agent/tasks/${taskId}`, { method: "DELETE" }),
 };
