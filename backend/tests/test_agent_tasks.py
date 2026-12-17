@@ -338,3 +338,17 @@ def test_retry_and_delete_task_api_guards() -> None:
     assert deleted.json()["deleted"] == task_id
     assert client.get(f"/api/agent/tasks/{task_id}").status_code == 404
     assert client.delete(f"/api/agent/tasks/{task_id}").status_code == 404
+
+
+def test_saved_notes_are_readable_as_agent_memory(tmp_path) -> None:
+    _db, store, kb, runtime = _runtime(tmp_path)
+    saved = runtime.create(kb, "记一条笔记：混合检索的权重是 0.6 和 0.4")
+    assert saved["status"] == "awaiting_approval"
+    assert runtime.approve(saved["task_id"], kb, approved=True)["status"] == "completed"
+
+    listed = runtime.create(kb, "查看已保存的笔记")
+    assert listed["status"] == "completed"
+    assert listed["planner"] == "rule"
+    assert listed["steps"][0]["tool"] == "list_notes"
+    assert "0.6 和 0.4" in listed["answer"]
+    assert len(store.list_notes("")) == 1

@@ -46,6 +46,10 @@ _NOTE_PATTERN = re.compile(
     r"^(?:请|帮我)?\s*(?:记一条笔记|记个笔记|保存一条笔记|保存笔记|写入笔记|存成笔记)"
     r"\s*[：:，,\s]*(.*)$"
 )
+_NOTES_LIST_PATTERN = re.compile(
+    r"(?:有哪些|有什么|列出|查看|看看|显示|回顾|多少|几条).{0,8}笔记"
+    r"|笔记.{0,6}(?:有哪些|有什么|列表|清单|几条|多少|内容)"
+)
 
 
 def _looks_like_math(question: str) -> bool:
@@ -61,6 +65,8 @@ def rule_plan(question: str) -> List[Step]:
     if note_match:
         content = (note_match.group(1).strip() or text)[:1000]
         return [Step(tool="save_note", args={"content": content}, why="用户要求保存笔记")]
+    if _NOTES_LIST_PATTERN.search(text):
+        return [Step(tool="list_notes", args={"limit": 20}, why="用户想查看已保存的笔记")]
     if _SOURCE_PATTERN.search(text):
         return [Step(tool="list_sources", args={"limit": 10}, why="问题在问有哪些文档")]
     if _STATS_PATTERN.search(text):
@@ -87,7 +93,8 @@ PLAN_PROMPT = """你是一个任务规划器。根据用户问题，从下面的
 3. 如果一个问题只需要查资料，就只用 search_knowledge 一次。
 4. 问文档数量或规模用 doc_stats；问有哪些文档用 list_sources；需要算数用 calc。
 5. 只有用户明确要求保存、记录一段内容时才用 save_note；它是写操作，会停下来等人工确认。
-6. args 必须符合工具签名，不要编造参数名。
+6. 用户要查看、列出或回顾已保存的笔记时，用 list_notes（只读）。
+7. args 必须符合工具签名，不要编造参数名。
 
 用户问题：{question}
 """

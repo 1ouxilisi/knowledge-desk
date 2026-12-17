@@ -222,6 +222,36 @@ def make_save_note_tool(save_callback: Callable[[str], str]) -> Tool:
     )
 
 
+def make_list_notes_tool(list_callback: Callable[[], List[Dict[str, Any]]]) -> Tool:
+    """只读工具：查看已批准保存的笔记，让笔记成为后续任务的上下文。"""
+    def run(limit: int = 20) -> ToolResult:
+        started = time.perf_counter()
+        notes = list_callback()[: max(1, min(int(limit or 20), 50))]
+        items = [
+            {
+                "id": note.get("id", ""),
+                "content": note.get("content", ""),
+                "task_id": note.get("task_id", ""),
+                "created_at": note.get("created_at", 0),
+            }
+            for note in notes
+        ]
+        elapsed = int((time.perf_counter() - started) * 1000)
+        return ToolResult(
+            summary=f"共 {len(items)} 条笔记",
+            payload={"items": items},
+            elapsed_ms=elapsed,
+        )
+
+    return Tool(
+        name="list_notes",
+        description="列出已保存的知识库笔记（只读），可用于回顾之前任务写入的内容",
+        args={"limit": "最多返回几条，默认 20"},
+        run=run,
+        max_retries=1,
+    )
+
+
 def build_registry(store: KnowledgeStore) -> Dict[str, Tool]:
     tools: Sequence[Tool] = (
         make_search_tool(store),

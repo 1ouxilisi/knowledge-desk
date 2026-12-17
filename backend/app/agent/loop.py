@@ -74,6 +74,13 @@ def _result_to_contexts(tool: str, result: ToolResult) -> List[Dict[str, Any]]:
         return [{"title": "计算结果", "text": result.summary}]
     if tool == "save_note":
         return [{"title": "已保存笔记", "text": result.summary}]
+    if tool == "list_notes":
+        rows = [
+            f"- {item.get('content', '')}"
+            for item in payload.get("items", [])
+            if item.get("content")
+        ]
+        return [{"title": "已保存笔记", "text": "\n".join(rows) or "暂无已保存笔记"}]
     return [{"title": tool, "text": result.summary}]
 
 

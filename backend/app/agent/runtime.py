@@ -34,7 +34,14 @@ from ..store import KnowledgeStore
 from . import loop as agent_loop
 from .loop import _result_to_contexts
 from .planner import Step, plan
-from .tools import Tool, ToolError, build_registry, make_save_note_tool, run_tool
+from .tools import (
+    Tool,
+    ToolError,
+    build_registry,
+    make_list_notes_tool,
+    make_save_note_tool,
+    run_tool,
+)
 
 TERMINAL_STATUSES = {"completed", "cancelled", "failed"}
 
@@ -293,6 +300,9 @@ class TaskRuntime:
         tools = build_registry(kb)
         tools["save_note"] = make_save_note_tool(
             lambda content: self.store.save_note(task_id, workspace_id, content)
+        )
+        tools["list_notes"] = make_list_notes_tool(
+            lambda: self.store.list_notes(workspace_id)
         )
         return tools
 
