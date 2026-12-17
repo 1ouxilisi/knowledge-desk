@@ -21,16 +21,23 @@ Client config (Claude Desktop style):
 from __future__ import annotations
 
 import json
+import os
 import sys
 from typing import Any, Dict, Optional
 
-from .agent.tools import ToolError, build_registry, run_tool
-from .main import store
+from .agent.tools import ToolError, build_registry, make_list_notes_tool, run_tool
+from .main import TASK_STORE, _default_workspace_id, store
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_INFO = {"name": "knowledge-desk", "version": "1.0.0"}
 
-TOOLS = build_registry(store)
+# Four document tools (read-only) plus the saved-note memory list. Writing notes
+# still has to go through the approval-gated task API, never through MCP.
+MCP_WORKSPACE = os.environ.get("RAG_MCP_WORKSPACE", "").strip() or _default_workspace_id
+TOOLS = {
+    **build_registry(store),
+    "list_notes": make_list_notes_tool(lambda: TASK_STORE.list_notes(MCP_WORKSPACE)),
+}
 
 # The registry declares args as human-readable strings. MCP needs JSON Schema,
 # so the two numeric args are typed here rather than guessed at call time.

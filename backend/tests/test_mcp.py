@@ -43,11 +43,15 @@ def test_initialize_and_tool_list() -> None:
     assert init["result"]["serverInfo"]["name"] == "knowledge-desk"
 
     names = [tool["name"] for tool in listing["result"]["tools"]]
-    assert names == ["search_knowledge", "doc_stats", "list_sources", "calc"]
+    assert names == [
+        "search_knowledge", "doc_stats", "list_sources", "calc", "list_notes",
+    ]
 
     calc = next(t for t in listing["result"]["tools"] if t["name"] == "calc")
     assert calc["inputSchema"]["type"] == "object"
     assert "expression" in calc["inputSchema"]["properties"]
+    notes = next(t for t in listing["result"]["tools"] if t["name"] == "list_notes")
+    assert notes["inputSchema"]["properties"]["limit"]["type"] == "integer"
 
 
 def test_tool_call_returns_text_and_payload() -> None:
@@ -72,3 +76,41 @@ def test_tool_call_returns_text_and_payload() -> None:
 def test_unknown_method_is_a_protocol_error() -> None:
     reply = _run([{"jsonrpc": "2.0", "id": 9, "method": "tools/nope"}])[0]
     assert reply["error"]["code"] == -32601
+
+
+def test_list_notes_tool_via_protocol_and_in_process() -> None:
+    reply = _run(
+        [
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "list_notes", "arguments": {"limit": 5}},
+            }
+        ]
+    )[0]
+    assert reply["result"]["isError"] is False
+    text = reply["result"]["content"][0]["text"]
+    assert "条笔记" in text
+    assert '"items"' in text
+
+    from app import mcp_server, main
+
+    task = main.AGENT_TASKS.create(
+        main.store,
+        "记一条笔记：MCP 只读笔记验证",
+        workspace_id=main._default_workspace_id,
+    )
+    assert task["status"] == "awaiting_approval"
+    assert main.AGENT_TASKS.approve(task["task_id"], main.store, approved=True)[
+        "status"
+    ] == "completed"
+    handled = mcp_server.handle({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {"name": "list_notes", "arguments": {"limit": 20}},
+    })
+    content = handled["result"]["content"][0]["text"]
+    assert handled["result"]["isError"] is False
+    assert "MCP 只读笔记验证" in content
