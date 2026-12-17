@@ -5,6 +5,10 @@ type Props = {
   items: AgentTaskSummary[];
   total: number;
   loadingMore?: boolean;
+  query: string;
+  statusFilter: string;
+  onQueryChange: (value: string) => void;
+  onStatusChange: (value: string) => void;
   notes: AgentNote[];
   onOpen: (taskId: string) => void;
   onDelete: (taskId: string) => void;
@@ -43,6 +47,10 @@ export default function TaskHistory({
   items,
   total,
   loadingMore,
+  query,
+  statusFilter,
+  onQueryChange,
+  onStatusChange,
   notes,
   onOpen,
   onDelete,
@@ -51,23 +59,17 @@ export default function TaskHistory({
   onRefresh,
   onLoadMore,
 }: Props) {
-  const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
-  if (items.length === 0 && notes.length === 0) return null;
+  const hasActiveFilter = Boolean(query.trim()) || statusFilter !== "all";
+  if (items.length === 0 && notes.length === 0 && !hasActiveFilter) return null;
 
-  const keyword = query.trim().toLowerCase();
   const totalCount = Math.max(total, items.length);
-  const visible = items.filter(
-    (item) =>
-      (statusFilter === "all" || item.status === statusFilter) &&
-      (!keyword || item.question.toLowerCase().includes(keyword))
-  );
+  const showTaskPanel = items.length > 0 || hasActiveFilter || totalCount > 0;
 
   return (
     <div className="mb-4 grid gap-3 md:grid-cols-2">
-      {items.length > 0 && (
+      {showTaskPanel && (
       <div className="rounded-xl border border-slate-200/80 bg-white px-3 py-2.5">
       <div className="flex items-center gap-2">
         <span className="text-[11px] font-medium text-ink-600">最近任务</span>
@@ -85,13 +87,13 @@ export default function TaskHistory({
       <div className="mt-2 flex items-center gap-1.5">
         <input
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => onQueryChange(event.target.value)}
           placeholder="搜索任务…"
           className="min-w-0 flex-1 rounded-lg border border-slate-200 px-2 py-1 text-[10px] text-ink-700 outline-none placeholder:text-ink-300 focus:border-accent-500"
         />
         <select
           value={statusFilter}
-          onChange={(event) => setStatusFilter(event.target.value)}
+          onChange={(event) => onStatusChange(event.target.value)}
           className="shrink-0 rounded-lg border border-slate-200 bg-white px-1.5 py-1 text-[10px] text-ink-600 outline-none focus:border-accent-500"
         >
           <option value="all">全部状态</option>
@@ -103,7 +105,7 @@ export default function TaskHistory({
         </select>
       </div>
       <div className="mt-2 flex max-h-[320px] flex-col divide-y divide-slate-100 overflow-y-auto">
-        {visible.map((item) => (
+        {items.map((item) => (
           <div key={item.task_id} className="flex items-center gap-2 py-1.5">
             <button
               type="button"
@@ -140,7 +142,7 @@ export default function TaskHistory({
             )}
           </div>
         ))}
-        {visible.length === 0 && (
+        {items.length === 0 && (
           <p className="py-2 text-center text-[10px] text-ink-300">没有匹配的任务</p>
         )}
       </div>

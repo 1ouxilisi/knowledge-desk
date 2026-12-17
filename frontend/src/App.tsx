@@ -80,6 +80,8 @@ export default function App() {
   const [notes, setNotes] = useState<AgentNote[]>([]);
   const [taskTotal, setTaskTotal] = useState(0);
   const [taskLoadingMore, setTaskLoadingMore] = useState(false);
+  const [taskQuery, setTaskQuery] = useState("");
+  const [taskStatus, setTaskStatus] = useState("all");
   const [mode, setMode] = useState<ChatMode>("fast");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const abortRef = useRef<(() => void) | null>(null);
@@ -161,11 +163,16 @@ export default function App() {
     }
   }, []);
 
+  const taskFilters = useCallback(() => ({
+    status: taskStatus === "all" ? undefined : taskStatus,
+    q: taskQuery.trim() || undefined,
+  }), [taskQuery, taskStatus]);
+
   const refreshTasks = useCallback(async () => {
     try {
       const workspace = authMode === "ready" ? workspaceId ?? undefined : undefined;
       const [taskPayload, notePayload] = await Promise.all([
-        api.listAgentTasks(workspace),
+        api.listAgentTasks(workspace, 20, 0, taskFilters()),
         api.listAgentNotes(workspace),
       ]);
       setTaskHistory(taskPayload.items);
@@ -174,7 +181,7 @@ export default function App() {
     } catch {
       /* task history is auxiliary; keep the chat usable if it fails */
     }
-  }, [authMode, workspaceId]);
+  }, [authMode, workspaceId, taskFilters]);
 
   const loadMoreTasks = useCallback(async () => {
     if (taskLoadingMore || taskHistory.length >= taskTotal) return;
@@ -184,7 +191,8 @@ export default function App() {
       const payload = await api.listAgentTasks(
         workspace,
         20,
-        taskHistory.length
+        taskHistory.length,
+        taskFilters()
       );
       setTaskHistory((prev) => {
         const seen = new Set(prev.map((item) => item.task_id));
@@ -196,7 +204,7 @@ export default function App() {
     } finally {
       setTaskLoadingMore(false);
     }
-  }, [authMode, workspaceId, taskHistory.length, taskTotal, taskLoadingMore]);
+  }, [authMode, workspaceId, taskHistory.length, taskTotal, taskLoadingMore, taskFilters]);
 
   useEffect(() => {
     if (authMode === "ready") void loadWorkspaces();
@@ -204,8 +212,12 @@ export default function App() {
   }, [authMode, loadWorkspaces, refresh]);
 
   useEffect(() => {
-    if (mode === "task") void refreshTasks();
-  }, [mode, refreshTasks]);
+    if (mode !== "task") return;
+    const timer = window.setTimeout(() => {
+      void refreshTasks();
+    }, taskQuery.trim() ? 250 : 0);
+    return () => window.clearTimeout(timer);
+  }, [mode, refreshTasks, taskQuery]);
 
   useEffect(() => {
     if (authMode === "ready" && workspaceId) void refresh();
@@ -581,6 +593,10 @@ export default function App() {
             taskHistory={taskHistory}
             taskTotal={taskTotal}
             taskLoadingMore={taskLoadingMore}
+            taskQuery={taskQuery}
+            taskStatus={taskStatus}
+            onTaskQueryChange={setTaskQuery}
+            onTaskStatusChange={setTaskStatus}
             notes={notes}
             onOpenTask={openTask}
             onDeleteTask={deleteTask}

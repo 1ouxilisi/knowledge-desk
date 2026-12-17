@@ -15,6 +15,10 @@ type Props = {
   taskHistory: AgentTaskSummary[];
   taskTotal: number;
   taskLoadingMore: boolean;
+  taskQuery: string;
+  taskStatus: string;
+  onTaskQueryChange: (value: string) => void;
+  onTaskStatusChange: (value: string) => void;
   notes: AgentNote[];
   onOpenTask: (taskId: string) => void;
   onDeleteTask: (taskId: string) => void;
@@ -76,6 +80,10 @@ export default function Chat({
   taskHistory,
   taskTotal,
   taskLoadingMore,
+  taskQuery,
+  taskStatus,
+  onTaskQueryChange,
+  onTaskStatusChange,
   notes,
   onOpenTask,
   onDeleteTask,
@@ -110,6 +118,10 @@ export default function Chat({
               items={taskHistory}
               total={taskTotal}
               loadingMore={taskLoadingMore}
+              query={taskQuery}
+              statusFilter={taskStatus}
+              onQueryChange={onTaskQueryChange}
+              onStatusChange={onTaskStatusChange}
               notes={notes}
               onOpen={onOpenTask}
               onDelete={onDeleteTask}
