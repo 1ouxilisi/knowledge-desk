@@ -15,7 +15,7 @@ import ast
 import operator
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from ..store import KnowledgeStore
 
@@ -41,6 +41,8 @@ class Tool:
     # 等人工 approve() 后再继续。只读工具默认允许自动重试一次（幂等）。
     requires_approval: bool = False
     max_retries: int = 0
+    # MCP JSON Schema 中这些参数是可选；不列出的参数仍视为必填。
+    optional_args: tuple[str, ...] = ()
 
 
 # --------------------------------------------------------------------- calc
@@ -223,10 +225,15 @@ def make_save_note_tool(save_callback: Callable[[str], str]) -> Tool:
 
 
 def make_list_notes_tool(list_callback: Callable[[], List[Dict[str, Any]]]) -> Tool:
-    """只读工具：查看已批准保存的笔记，让笔记成为后续任务的上下文。"""
-    def run(limit: int = 20) -> ToolResult:
+    """只读工具：查看已保存的笔记，可按关键词过滤，作为后续任务上下文。"""
+    def run(limit: int = 20, query: str = "") -> ToolResult:
         started = time.perf_counter()
-        notes = list_callback()[: max(1, min(int(limit or 20), 50))]
+        keyword = str(query or "").strip().lower()
+        notes = list_callback()
+        if keyword:
+            notes = [n for n in notes if keyword in str(n.get("content", "")).lower()]
+        matched = len(notes)
+        notes = notes[: max(1, min(int(limit or 20), 50))]
         items = [
             {
                 "id": note.get("id", ""),
@@ -237,18 +244,80 @@ def make_list_notes_tool(list_callback: Callable[[], List[Dict[str, Any]]]) -> T
             for note in notes
         ]
         elapsed = int((time.perf_counter() - started) * 1000)
+        summary = (
+            f"共 {matched} 条笔记"
+            if not keyword
+            else f"匹配 {matched} 条笔记"
+        )
         return ToolResult(
-            summary=f"共 {len(items)} 条笔记",
-            payload={"items": items},
+            summary=summary,
+            payload={"items": items, "total": matched},
             elapsed_ms=elapsed,
         )
 
     return Tool(
         name="list_notes",
-        description="列出已保存的知识库笔记（只读），可用于回顾之前任务写入的内容",
-        args={"limit": "最多返回几条，默认 20"},
+        description="列出已保存的知识库笔记（只读），可按关键词过滤，用于回顾之前任务写入的内容",
+        args={
+            "limit": "最多返回几条，默认 20（上限 50）",
+            "query": "可选：按笔记内容关键词过滤",
+        },
         run=run,
         max_retries=1,
+        optional_args=("limit", "query"),
+    )
+
+
+def make_list_tasks_tool(
+    list_callback: Callable[..., List[Dict[str, Any]]],
+    count_callback: Optional[Callable[..., int]] = None,
+) -> Tool:
+    """只读工具：查看持久任务历史，支持状态与关键词过滤（不触发执行）。"""
+    allowed = {"running", "awaiting_approval", "completed", "cancelled", "failed"}
+
+    def run(limit: int = 10, status: str = "", query: str = "") -> ToolResult:
+        started = time.perf_counter()
+        size = max(1, min(int(limit or 10), 50))
+        state = str(status or "").strip()
+        keyword = str(query or "").strip()
+        if state and state not in allowed:
+            raise ToolError("status 只能是 running / awaiting_approval / completed / cancelled / failed")
+        tasks = list_callback(limit=size, status=state, query=keyword)
+        total = (
+            int(count_callback(state, keyword))
+            if count_callback is not None
+            else len(tasks)
+        )
+        items = [
+            {
+                "task_id": task.get("task_id", ""),
+                "status": task.get("status", ""),
+                "question": task.get("question", ""),
+                "done_steps": int(task.get("done_steps", 0) or 0),
+                "total_steps": int(task.get("total_steps", 0) or 0),
+                "pending_tool": task.get("pending_tool", ""),
+                "updated_at": task.get("updated_at", 0),
+            }
+            for task in tasks
+        ]
+        elapsed = int((time.perf_counter() - started) * 1000)
+        return ToolResult(
+            summary=f"共 {total} 个任务，返回 {len(items)} 条",
+            payload={"items": items, "total": total},
+            elapsed_ms=elapsed,
+        )
+
+    return Tool(
+        name="list_tasks",
+        description="只读列出持久任务历史（最近优先），可按状态或问题关键词过滤",
+        args={
+            "limit": "最多返回几条，默认 10（上限 50）",
+            "status": "可选：按状态过滤",
+            "query": "可选：按任务问题关键词过滤",
+        },
+        run=run,
+        max_retries=1,
+        optional_args=("limit", "status", "query"),
     )
 
 

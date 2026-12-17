@@ -25,18 +25,33 @@ import os
 import sys
 from typing import Any, Dict, Optional
 
-from .agent.tools import ToolError, build_registry, make_list_notes_tool, run_tool
+from .agent.tools import (
+    ToolError,
+    build_registry,
+    make_list_notes_tool,
+    make_list_tasks_tool,
+    run_tool,
+)
 from .main import TASK_STORE, _default_workspace_id, store
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_INFO = {"name": "knowledge-desk", "version": "1.0.0"}
 
-# Four document tools (read-only) plus the saved-note memory list. Writing notes
-# still has to go through the approval-gated task API, never through MCP.
+# Four document tools (read-only), the saved-note memory list, and the durable
+# task history list. Writing notes and running tasks still go through the
+# approval-gated HTTP task API, never through MCP.
 MCP_WORKSPACE = os.environ.get("RAG_MCP_WORKSPACE", "").strip() or _default_workspace_id
 TOOLS = {
     **build_registry(store),
     "list_notes": make_list_notes_tool(lambda: TASK_STORE.list_notes(MCP_WORKSPACE)),
+    "list_tasks": make_list_tasks_tool(
+        lambda limit=10, status="", query="": TASK_STORE.list_tasks(
+            MCP_WORKSPACE, limit=limit, status=status, query=query
+        ),
+        count_callback=lambda status="", query="": TASK_STORE.count_tasks(
+            MCP_WORKSPACE, status=status, query=query
+        ),
+    ),
 }
 
 # The registry declares args as human-readable strings. MCP needs JSON Schema,
@@ -47,12 +62,14 @@ _NUMERIC_ARGS = {"top_k", "limit"}
 def _input_schema(tool: Any) -> Dict[str, Any]:
     properties: Dict[str, Any] = {}
     required = []
+    optional = set(getattr(tool, "optional_args", ()) or ())
     for name, description in tool.args.items():
         if name in _NUMERIC_ARGS:
             properties[name] = {"type": "integer", "description": description}
         else:
             properties[name] = {"type": "string", "description": description}
-        required.append(name)
+        if name not in optional:
+            required.append(name)
     schema: Dict[str, Any] = {"type": "object", "properties": properties}
     if required:
         schema["required"] = required

@@ -296,7 +296,7 @@ curl -s localhost:8100/api/agent/notes
 
 | JD 常见要求 | 本项目落地 |
 |---|---|
-| Function Calling / MCP | 4 个文档只读工具 + 只读 `list_notes` 走 MCP stdio；任务 API 另暴露 `save_note`（写操作，带审批闸），MCP 不暴露写工具，防止绕过审批 |
+| Function Calling / MCP | 4 个文档只读工具 + 只读 `list_notes` / `list_tasks` 走 MCP stdio；任务 API 另暴露 `save_note`（写操作，带审批闸），MCP 不暴露写工具，防止绕过审批 |
 | 多步规划 / 多 Agent 编排 | `planner.py` LLM/规则双规划；`team.py` 检索/分析/写作/校验四角色；`runtime.py` 逐步 checkpoint 恢复 |
 | 记忆 / 状态管理 / 断点续跑 | `agent_tasks` + `agent_steps` + `agent_notes` 表；步骤级状态、参数、尝试次数、上下文持久化；`approve` / `resume` 不重跑已完成步骤；启动时自动恢复 `running` 任务；已批准笔记可通过 `list_notes` 读回 |
 | 工具安全 / 人工确认 | `Tool.requires_approval`；写操作在未获批前不执行；拒绝直接 `approval_rejected` 取消 |
@@ -309,19 +309,19 @@ curl -s localhost:8100/api/agent/notes
 
 ## 对外接口：MCP 与自报数字
 
-**四个文档工具 + 只读 `list_notes` 同时以 MCP server 对外。** `cd backend && python3 -m app.mcp_server` 起一个 stdio 服务，协议面只有四条方法（`initialize` / `tools/list` / `tools/call` / `ping`），不依赖任何 SDK——客户端发什么、服务端回什么，都在 `app/mcp_server.py` 里看得见。
+**四个文档工具 + 只读 `list_notes` / `list_tasks` 同时以 MCP server 对外。** `cd backend && python3 -m app.mcp_server` 起一个 stdio 服务，协议面只有四条方法（`initialize` / `tools/list` / `tools/call` / `ping`），不依赖任何 SDK——客户端发什么、服务端回什么，都在 `app/mcp_server.py` 里看得见。
 
 ```json
 {"mcpServers": {"knowledge-desk": {
   "command": "python3", "args": ["-m", "app.mcp_server"],
   "env": {
     "RAG_LOCAL_EMBEDDING": "BAAI/bge-small-zh-v1.5",
-    "RAG_MCP_WORKSPACE": "可选：读取指定工作区的已保存笔记"
+    "RAG_MCP_WORKSPACE": "可选：限定读取/筛选的已保存笔记与任务所在工作区"
   }
 }}}
 ```
 
-为什么单独做这件事：仓库里的工具体是给自带规划器用的，换一个运行时（Claude Desktop、Cursor、别人的 Agent 框架）就用不上。MCP 是借出工具的标准方式，也是 JD 里「Tool Calling / MCP 落地」通常指的那件事。服务只读：五个工具都不写库、不联网；`list_notes` 默认读取默认工作区的已批准笔记，可用 `RAG_MCP_WORKSPACE` 指定工作区。
+为什么单独做这件事：仓库里的工具体是给自带规划器用的，换一个运行时（Claude Desktop、Cursor、别人的 Agent 框架）就用不上。MCP 是借出工具的标准方式，也是 JD 里「Tool Calling / MCP 落地」通常指的那件事。服务只读：六个工具都不写库、不联网；`list_notes` 支持按内容关键词过滤，`list_tasks` 支持按状态与问题关键词过滤，均默认读取默认工作区，可用 `RAG_MCP_WORKSPACE` 指定工作区。
 
 **`/api/metrics` 自报数字。** 请求数、错误数、答题与拒答计数、拒答率、P50/P95（chat 与 agent 分开统计），窗口 500 条，进程内保存，重启归零。流式端点的时长由处理函数在 `done` 时写入——中间件量到的 4 ms 只是响应头就绪的时间，拿它当用户等待是错的，这一点在第一次实测里就露馅了。
 
@@ -465,7 +465,7 @@ docker run -p 8100:8100 -e RAG_API_KEY=sk-xxx knowledge-desk
 
 `/api/admin/*` 用两种方式认证，任选其一：session cookie `kd_session`（浏览器登录后自动带），或请求头 `Authorization: Bearer <token>`（`POST /api/admin/login` 返回的 `token` 字段）。两条路等价，脚本集成不需要模拟 cookie。
 
-MCP 不是 HTTP 端点：`cd backend && python3 -m app.mcp_server` 起一个 stdio 服务，把四个文档工具与只读笔记列表借给任意 MCP 客户端，见上文「对外接口」一节。
+MCP 不是 HTTP 端点：`cd backend && python3 -m app.mcp_server` 起一个 stdio 服务，把四个文档工具、只读笔记列表与只读任务列表借给任意 MCP 客户端，见上文「对外接口」一节。
 
 `/api/chat` 事件：`stage`（检索/重排/生成）→ `retrieved`（召回数、耗时）→ `sources`（含重排方法）→ `token`（逐块增量）→ `done`（总耗时、模式、引用 id）。
 
@@ -476,10 +476,10 @@ MCP 不是 HTTP 端点：`cd backend && python3 -m app.mcp_server` 起一个 std
 ## 测试
 
 ```bash
-cd backend && pip install -r requirements.txt pytest httpx && python -m pytest tests -q   # 132 passed
+cd backend && pip install -r requirements.txt pytest httpx && python -m pytest tests -q   # 134 passed
 ```
 
-覆盖：切分边界、超长段硬切、短文本整段、索引进出、空文档报错、健康与状态、种子块与条目一一对齐、**可恢复任务**（33 条：只读任务完成并落库、写工具审批前不执行、批准后恢复且不重跑已完成步骤、拒绝不写入、瞬时异常重试一次、笔记写入幂等、API 审批/取消/404/409 全链路、崩溃恢复写工具幂等、任务列表接口、`request_id` 幂等创建、运行中取消不执行后续步骤、失败任务重试不重跑已完成步骤、重试/删除接口状态保护、笔记记忆读取闭环、生命周期事件审计、审批意见落库与接口校验、Markdown 审计报告渲染、报告下载接口与 404、笔记删除与工作区隔离、审计哈希链防篡改、旧事件回填、校验接口与报告链状态、启动自动恢复中断任务、恢复异常隔离、审批人身份留档与接口校验、再次运行血缘与冲突保护、重跑接口、笔记内联编辑与工作区隔离、任务列表 offset 分页与过滤总数、任务历史 CSV 导出与筛选/响应头、CSV 公式注入中和、笔记列表搜索分页与工作区隔离、笔记列表接口筛选/分页校验）、**持久化**（12 条：写入后重启仍在、零分块文档被 reconcile 清掉、向量 BLOB 往返精度、备份快照一致）、**升级迁移**（4 条：旧库自动补列且数据保留、结构版本写回、全新库与升级库结构一致、重复打开幂等）、**账号与权限**（8 条：登录/登出/会话过期、成员越权建库 403、不能删最后一个管理员、改密后旧会话失效）、**条款级抽取**（10 条：覆盖率区分可答与不可答、双问题合并、句尾不重复加句号）、SSE 事件顺序、同名 `request_id` 的流重放、无 `request_id` 时不缓存、上传删除、非法类型 415；拒答：低覆盖率返回统一拒答、工具结果不带分数不误判、阈值本身锁定；Agent 侧：`calc` 拒绝非算式输入、意图路由不瞎猜算术、重复调用被中断、全部工具失败退回收敛、未知工具不抛异常、来源意图的模式化匹配、`/api/agent` 事件顺序；MCP 侧：`initialize` 协议版本、五个工具的 JSON Schema、`tools/call` 走通 `doc_stats` 与 `list_notes`、未知方法返回 -32601；指标侧：字段齐全、P95 不小于 P50、一次对话只计一次答题或拒答；一致性与多角色侧：`/api/chat`、`/api/agent`、`/api/team` 对同一题同判（0.128 全拒 / 0.961 全答两向都测）、四角色顺序与校验通过、超纲题改拒答、伪造引用 [9] 被校验判失败并整条换拒答；限流侧：窗口内第 3 次 429 且带 Retry-After、`/api/health` 不被限流；鉴权侧：无 token 401、Bearer 与 X-API-Token 均放行。
+覆盖：切分边界、超长段硬切、短文本整段、索引进出、空文档报错、健康与状态、种子块与条目一一对齐、**可恢复任务**（33 条：只读任务完成并落库、写工具审批前不执行、批准后恢复且不重跑已完成步骤、拒绝不写入、瞬时异常重试一次、笔记写入幂等、API 审批/取消/404/409 全链路、崩溃恢复写工具幂等、任务列表接口、`request_id` 幂等创建、运行中取消不执行后续步骤、失败任务重试不重跑已完成步骤、重试/删除接口状态保护、笔记记忆读取闭环、生命周期事件审计、审批意见落库与接口校验、Markdown 审计报告渲染、报告下载接口与 404、笔记删除与工作区隔离、审计哈希链防篡改、旧事件回填、校验接口与报告链状态、启动自动恢复中断任务、恢复异常隔离、审批人身份留档与接口校验、再次运行血缘与冲突保护、重跑接口、笔记内联编辑与工作区隔离、任务列表 offset 分页与过滤总数、任务历史 CSV 导出与筛选/响应头、CSV 公式注入中和、笔记列表搜索分页与工作区隔离、笔记列表接口筛选/分页校验）、**持久化**（12 条：写入后重启仍在、零分块文档被 reconcile 清掉、向量 BLOB 往返精度、备份快照一致）、**升级迁移**（4 条：旧库自动补列且数据保留、结构版本写回、全新库与升级库结构一致、重复打开幂等）、**账号与权限**（8 条：登录/登出/会话过期、成员越权建库 403、不能删最后一个管理员、改密后旧会话失效）、**条款级抽取**（10 条：覆盖率区分可答与不可答、双问题合并、句尾不重复加句号）、SSE 事件顺序、同名 `request_id` 的流重放、无 `request_id` 时不缓存、上传删除、非法类型 415；拒答：低覆盖率返回统一拒答、工具结果不带分数不误判、阈值本身锁定；Agent 侧：`calc` 拒绝非算式输入、意图路由不瞎猜算术、重复调用被中断、全部工具失败退回收敛、未知工具不抛异常、来源意图的模式化匹配、`/api/agent` 事件顺序；MCP 侧：`initialize` 协议版本、六个工具的 JSON Schema（可选参数标注）、`tools/call` 走通 `doc_stats` 与 `list_notes`、`list_notes` 关键词过滤、`list_tasks` 按状态/关键词过滤与非法状态拦截、未知方法返回 -32601；指标侧：字段齐全、P95 不小于 P50、一次对话只计一次答题或拒答；一致性与多角色侧：`/api/chat`、`/api/agent`、`/api/team` 对同一题同判（0.128 全拒 / 0.961 全答两向都测）、四角色顺序与校验通过、超纲题改拒答、伪造引用 [9] 被校验判失败并整条换拒答；限流侧：窗口内第 3 次 429 且带 Retry-After、`/api/health` 不被限流；鉴权侧：无 token 401、Bearer 与 X-API-Token 均放行。
 
 ### 任务可靠性评测
 
@@ -499,7 +499,7 @@ cd backend && python3 tools/eval_tasks.py
 - 有可选的 Bearer token 与按 IP 的 60 秒窗口限流，默认都关、只挡爬虫不挡机器人网络；`/api/admin/*` 有账号与角色权限，公开问答端点没有逐用户配额与 WAF
 - 中文分词按字符切，没有引入 jieba；在中文语料上词法那一路的精度还可以，但专有名词仍建议加自定义词典
 - 评测集只有 20 条，且由我自己编写——它足以暴露方案之间的相对差异，不足以代表真实流量分布
-- `/api/agent`、`/api/agent/tasks` 的文档工具固定为四个；任务 API 另有只读的 `list_notes` 和审批后才能执行的 `save_note`，仍没有开放注册——要加工具得改 `build_registry` / `runtime._tools`，这是有意的收敛
+- `/api/agent`、`/api/agent/tasks` 的文档工具固定为四个；任务 API 另有只读的 `list_notes` 和审批后才能执行的 `save_note`，MCP 额外暴露只读 `list_tasks`，仍没有开放注册——要加工具得改 `build_registry` / `runtime._tools`，这是有意的收敛
 - Agent 任务运行时是单进程 SQLite 状态机，保证「重启不丢、审批不绕过、已完成不重跑」；不提供跨实例分布式调度，也不并行执行同任务的多个步骤
 - 启动自动恢复在单进程内用一个后台线程扫描 `running` 任务，失败任务保持 `running` 并打印错误日志，进程重启会再次尝试；多副本部署仍需外置锁避免多个实例同时恢复同一任务
 - 审计哈希链用于发现单条或局部事件被改动并固定事件顺序；当前没有外部锚定（WORM 存储或独立签名密钥），拥有数据库完整写权限的人仍可能重算整条链，正式合规场景需把链头定期写入外部不可变存储
@@ -508,7 +508,7 @@ cd backend && python3 tools/eval_tasks.py
 - 拒答阈值 0.35 是按这份 20 条种子语料的分数量出来的（覆盖 0.546–0.715 / 不覆盖 0.248–0.444），换语料必须重标；句级余弦与 top1-top2 间隔这两个候选信号在 23 + 6 条对照上均与有答案组重叠，所以没有换；交叉编码器在明确离题的 14 条上全挡（0.000–0.006）、有答案的 20 条零误拒（0.406–0.999），但「话题相关、细节缺失」这一档仍逐条不稳（「多轮对话里检索要注意什么」0.458 漏放），且它默认关闭，关着时系统只挡完全无关——详见「拒答」一节的实验表与 `tools/eval_guard.py`
 
 - 指标窗口是 500 条、进程内、重启归零，多副本不汇总；`/api/metrics` 没有鉴权，和其余端点一样
-- MCP 服务只读：五个工具不写库、不联网，但它继承进程的语料与默认工作区（或 `RAG_MCP_WORKSPACE`），不做租户鉴权，别把 stdio 服务当多租户网关
+- MCP 服务只读：六个工具不写库、不联网，但它继承进程的语料与默认工作区（或 `RAG_MCP_WORKSPACE`），不做租户鉴权，别把 stdio 服务当多租户网关
 
 ## 换成你自己的语料
 

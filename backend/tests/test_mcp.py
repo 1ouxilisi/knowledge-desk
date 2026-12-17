@@ -44,7 +44,7 @@ def test_initialize_and_tool_list() -> None:
 
     names = [tool["name"] for tool in listing["result"]["tools"]]
     assert names == [
-        "search_knowledge", "doc_stats", "list_sources", "calc", "list_notes",
+        "search_knowledge", "doc_stats", "list_sources", "calc", "list_notes", "list_tasks",
     ]
 
     calc = next(t for t in listing["result"]["tools"] if t["name"] == "calc")
@@ -52,6 +52,12 @@ def test_initialize_and_tool_list() -> None:
     assert "expression" in calc["inputSchema"]["properties"]
     notes = next(t for t in listing["result"]["tools"] if t["name"] == "list_notes")
     assert notes["inputSchema"]["properties"]["limit"]["type"] == "integer"
+    assert "query" in notes["inputSchema"]["properties"]
+    assert "required" not in notes["inputSchema"]
+    tasks = next(t for t in listing["result"]["tools"] if t["name"] == "list_tasks")
+    assert tasks["inputSchema"]["properties"]["limit"]["type"] == "integer"
+    assert set(tasks["inputSchema"]["properties"]) == {"limit", "status", "query"}
+    assert "required" not in tasks["inputSchema"]
 
 
 def test_tool_call_returns_text_and_payload() -> None:
@@ -114,3 +120,60 @@ def test_list_notes_tool_via_protocol_and_in_process() -> None:
     content = handled["result"]["content"][0]["text"]
     assert handled["result"]["isError"] is False
     assert "MCP 只读笔记验证" in content
+
+
+def test_list_notes_query_filters_and_limits() -> None:
+    from app import mcp_server, main
+
+    for message in ("记一条笔记：MCP 检索 唯一目标", "记一条笔记：MCP 检索 另一个"):
+        task = main.AGENT_TASKS.create(
+            main.store, message, workspace_id=main._default_workspace_id
+        )
+        assert main.AGENT_TASKS.approve(task["task_id"], main.store, approved=True)[
+            "status"
+        ] == "completed"
+    handled = mcp_server.handle({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "tools/call",
+        "params": {"name": "list_notes", "arguments": {"query": "唯一目标", "limit": 5}},
+    })
+    assert handled["result"]["isError"] is False
+    content = handled["result"]["content"][0]["text"]
+    assert "匹配 1 条笔记" in content
+    assert "唯一目标" in content and "另一个" not in content
+
+
+def test_list_tasks_tool_filters_status_and_query() -> None:
+    from app import mcp_server, main
+
+    marker = f"MCP任务列表{__import__('time').time_ns()}"
+    done = main.AGENT_TASKS.create(
+        main.store, f"记一条笔记：{marker} 已完成", workspace_id=main._default_workspace_id
+    )
+    main.AGENT_TASKS.approve(done["task_id"], main.store, approved=True)
+    pending = main.AGENT_TASKS.create(
+        main.store, f"记一条笔记：{marker} 待审批", workspace_id=main._default_workspace_id
+    )
+    handled = mcp_server.handle({
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "tools/call",
+        "params": {
+            "name": "list_tasks",
+            "arguments": {"query": marker, "status": "awaiting_approval", "limit": 5},
+        },
+    })
+    assert handled["result"]["isError"] is False
+    content = handled["result"]["content"][0]["text"]
+    assert "共 1 个任务" in content
+    assert pending["task_id"] in content
+    assert done["task_id"] not in content
+    bad = mcp_server.handle({
+        "jsonrpc": "2.0",
+        "id": 5,
+        "method": "tools/call",
+        "params": {"name": "list_tasks", "arguments": {"status": "bogus"}},
+    })
+    assert bad["result"]["isError"] is True
+    assert "status" in bad["result"]["content"][0]["text"]
