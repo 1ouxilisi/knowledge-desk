@@ -46,6 +46,11 @@ class Settings:
     login_max_failures: int = _int("RAG_LOGIN_MAX_FAILURES", 5)
     login_lock_seconds: int = _int("RAG_LOGIN_LOCK_SECONDS", 300)
 
+    # Server-side rotating backups (0 interval disables automatic backups)
+    backup_interval_hours: int = _int("RAG_BACKUP_INTERVAL_HOURS", 24)
+    backup_keep: int = _int("RAG_BACKUP_KEEP", 7)
+    backup_dir: str = os.environ.get("RAG_BACKUP_DIR", "").strip()
+
     # Cross-encoder rerank. Optional: pulls a ~1.1 GB model on first use, so it
     # stays off unless asked for. When on, its 0-1 score also drives the refusal
     # threshold, which is the only measured signal that separates "on topic" from

@@ -38,6 +38,13 @@ export type Member = { id: string; email: string; role: string; created_at: numb
 
 export type WorkspaceMember = { user_id: string; email: string; created_at: number };
 
+export type BackupItem = {
+  name: string;
+  size: number;
+  modified_at: number;
+  pruned?: string[];
+};
+
 export type ApiToken = {
   id: string;
   name: string;
@@ -197,6 +204,16 @@ export const api = {
       actions: string[];
     }>(`/api/admin/audit?${params.toString()}`);
   },
+  backups: () =>
+    request<{ items: BackupItem[]; interval_hours: number; keep: number }>(
+      "/api/admin/backups"
+    ),
+  createBackup: () =>
+    request<{ item: BackupItem }>("/api/admin/backups", { method: "POST" }),
+  deleteBackup: (name: string) =>
+    request<{ deleted: string }>(`/api/admin/backups/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+    }),
   tokens: () => request<{ items: ApiToken[] }>("/api/admin/tokens"),
   createToken: (name: string, expires_in_days: number) =>
     request<{ token: string; item: ApiToken }>("/api/admin/tokens", {

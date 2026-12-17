@@ -15,10 +15,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Cookie, Depends, File, Header, HTTPException, Request, Response, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, FileResponse
 from pydantic import BaseModel, Field
 
 from . import api_tokens as api_tokens_mod
+from . import backup_store
 from . import auth as auth_mod
 from . import lexicon as lexicon_mod
 from . import quota as quota_mod
@@ -679,29 +680,56 @@ def export_audit_csv(
 # ----------------------------------------------------------------- backup
 
 @router.get("/backup")
-def backup(user: auth_mod.User = Depends(require_admin)) -> StreamingResponse:
+def backup(user: auth_mod.User = Depends(require_admin)) -> Response:
     """One zip: the SQLite file plus a manifest. Restore is unzip + restart."""
     st = state()
-    tmp = Path(st.db.path).parent / f".backup-{int(time.time())}.db"
-    st.db.backup_to(tmp)
-    manifest = {
-        "product": "Knowledge Desk",
-        "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-        "schema_version": 1,
-        "documents": st.db.query_one("SELECT COUNT(*) AS n FROM documents")["n"],
-        "chunks": st.db.query_one("SELECT COUNT(*) AS n FROM chunks")["n"],
-        "workspaces": st.db.query_one("SELECT COUNT(*) AS n FROM workspaces")["n"],
-    }
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.write(tmp, "knowledge_desk.db")
-        zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
-    tmp.unlink(missing_ok=True)
-    buffer.seek(0)
+    content, _manifest = backup_store.build_backup_bytes(st.db)
     st.db.audit(user.id, "backup.export", "", "")
     stamp = time.strftime("%Y%m%d-%H%M")
-    return StreamingResponse(
-        buffer,
+    return Response(
+        content=content,
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="knowledge-desk-{stamp}.zip"'},
     )
+
+
+@router.get("/backups")
+def backups_list(user: auth_mod.User = Depends(require_admin)) -> Dict[str, Any]:
+    st = state()
+    return {
+        "items": backup_store.list_backups(backup_store.backup_directory(st.db)),
+        "interval_hours": settings.backup_interval_hours,
+        "keep": settings.backup_keep,
+    }
+
+
+@router.post("/backups")
+def backups_create(user: auth_mod.User = Depends(require_admin)) -> Dict[str, Any]:
+    st = state()
+    directory = backup_store.backup_directory(st.db)
+    item = backup_store.create_backup_zip(st.db, directory, keep=settings.backup_keep)
+    st.db.audit(user.id, "backup.create", item["name"], f"{item['size']} bytes")
+    return {"item": {k: item[k] for k in ("name", "size", "modified_at", "pruned")}}
+
+
+@router.get("/backups/{name}")
+def backups_download(
+    name: str, user: auth_mod.User = Depends(require_admin)
+) -> FileResponse:
+    st = state()
+    path = backup_store.safe_backup_path(backup_store.backup_directory(st.db), name)
+    if path is None:
+        raise HTTPException(404, "备份文件不存在")
+    st.db.audit(user.id, "backup.download", name, f"{path.stat().st_size} bytes")
+    return FileResponse(path, media_type="application/zip", filename=name)
+
+
+@router.delete("/backups/{name}")
+def backups_delete(
+    name: str, user: auth_mod.User = Depends(require_admin)
+) -> Dict[str, Any]:
+    st = state()
+    if not backup_store.delete_backup(backup_store.backup_directory(st.db), name):
+        raise HTTPException(404, "备份文件不存在")
+    st.db.audit(user.id, "backup.delete", name, "")
+    return {"deleted": name}

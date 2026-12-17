@@ -8,6 +8,7 @@ ephemeral mode).
 from __future__ import annotations
 
 import io
+import json
 import os
 import tempfile
 import zipfile
@@ -457,3 +458,37 @@ def test_admin_lexicon_update_persists_and_rebuilds(client) -> None:
         assert client.put("/api/admin/lexicon", json={"terms": []}).status_code == 403
     finally:
         lexicon.configure_custom_terms(list(previous))
+
+
+def test_server_side_backups_api_and_permissions(client) -> None:
+    login(client)
+    client.post("/api/admin/workspaces", json={"name": "服务器备份库"})
+
+    created = client.post("/api/admin/backups")
+    assert created.status_code == 200, created.text
+    item = created.json()["item"]
+    name = item["name"]
+    assert name.endswith(".zip") and item["size"] > 0
+
+    listing = client.get("/api/admin/backups").json()
+    assert listing["interval_hours"] == 24 and listing["keep"] == 7
+    assert any(row["name"] == name for row in listing["items"])
+
+    downloaded = client.get(f"/api/admin/backups/{name}")
+    assert downloaded.status_code == 200
+    archive = zipfile.ZipFile(io.BytesIO(downloaded.content))
+    manifest = json.loads(archive.read("manifest.json"))
+    assert manifest["manifest_version"] == 2 and manifest["schema_version"] >= 14
+
+    assert client.get("/api/admin/backups/evil.zip").status_code == 404
+    assert client.post("/api/admin/backups").status_code == 200
+
+    deleted = client.delete(f"/api/admin/backups/{name}")
+    assert deleted.status_code == 200 and deleted.json()["deleted"] == name
+    assert client.delete(f"/api/admin/backups/{name}").status_code == 404
+
+    client.cookies.clear()
+    login(client, "staff@example.com", "member-pass-1")
+    assert client.get("/api/admin/backups").status_code == 403
+    assert client.post("/api/admin/backups").status_code == 403
+    assert client.delete(f"/api/admin/backups/{name}").status_code == 403

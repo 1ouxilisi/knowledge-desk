@@ -35,6 +35,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import api_admin
+from . import backup_store
 from .agent import loop as agent_loop
 from .agent import team as agent_team
 from .agent.runtime import (
@@ -129,6 +130,24 @@ TASK_STORE = AgentTaskStore(_task_database)
 provider = build_provider()
 AGENT_TASKS = TaskRuntime(TASK_STORE, provider)
 
+def _backup_worker(application: FastAPI) -> None:
+    """Create one due backup at boot and then check every five minutes."""
+    stop_event = getattr(application.state, "backup_stop", None)
+    while True:
+        try:
+            if _database is not None:
+                backup_store.backup_if_due(
+                    _database,
+                    backup_store.backup_directory(_database),
+                    settings.backup_interval_hours,
+                    settings.backup_keep,
+                )
+        except Exception as exc:  # a backup failure must never stop the service
+            print(f"[knowledge-desk] backup failed: {exc}", file=sys.stderr, flush=True)
+        if stop_event is None or stop_event.wait(300):
+            break
+
+
 def _recover_tasks_worker(application: FastAPI) -> None:
     results = recover_running_tasks(TASK_STORE, AGENT_TASKS, pick_store)
     application.state.task_recovery = results
@@ -144,15 +163,26 @@ def _recover_tasks_worker(application: FastAPI) -> None:
 @asynccontextmanager
 async def _lifespan(application: FastAPI):
     """Resume tasks left ``running`` by a crashed process without blocking boot."""
+    application.state.backup_stop = threading.Event()
     threading.Thread(
         target=_recover_tasks_worker,
         args=(application,),
         daemon=True,
         name="task-recovery",
     ).start()
+    if not EPHEMERAL and _database is not None and settings.backup_interval_hours > 0:
+        threading.Thread(
+            target=_backup_worker,
+            args=(application,),
+            daemon=True,
+            name="backup-rotation",
+        ).start()
     try:
         yield
     finally:
+        stop_event = getattr(application.state, "backup_stop", None)
+        if stop_event is not None:
+            stop_event.set()
         METRICS.flush()
 
 

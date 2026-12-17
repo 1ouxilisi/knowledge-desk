@@ -3,6 +3,7 @@ import {
   api,
   type ApiToken,
   type AuditEntry,
+  type BackupItem,
   type FeedbackEntry,
   type Member,
   type QuotaItem,
@@ -57,6 +58,10 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
   const [tokenName, setTokenName] = useState("");
   const [tokenDays, setTokenDays] = useState("30");
   const [newToken, setNewToken] = useState("");
+  const [backups, setBackups] = useState<BackupItem[]>([]);
+  const [backupInterval, setBackupInterval] = useState(24);
+  const [backupKeep, setBackupKeep] = useState(7);
+  const [backupBusy, setBackupBusy] = useState(false);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [workspaceAccess, setWorkspaceAccess] = useState<Record<string, string[]>>({});
   const [myQuota, setMyQuota] = useState<QuotaSnapshot | null>(null);
@@ -77,7 +82,7 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
       const me = await api.me();
       setMyQuota(me.quota ?? null);
       if (isAdmin) {
-        const [m, a, w, q, lx, f, tk] = await Promise.all([
+        const [m, a, w, q, lx, f, tk, bk] = await Promise.all([
           api.members(),
           api.audit(150),
           api.workspaces(),
@@ -85,6 +90,7 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
           api.lexicon(),
           api.adminFeedback(50),
           api.tokens(),
+          api.backups(),
         ]);
         setMembers(m.items);
         setAudit(a.items);
@@ -101,6 +107,9 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
         setFeedbackCounts(f.counts);
         setFeedbackOffset(0);
         setTokens(tk.items);
+        setBackups(bk.items);
+        setBackupInterval(bk.interval_hours);
+        setBackupKeep(bk.keep);
         const entries = await Promise.all(
           w.items.map(async (ws) => {
             const access = await api.workspaceMembers(ws.id);
@@ -169,6 +178,30 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
       setNote({ kind: "ok", text: "令牌已复制到剪贴板" });
     } catch {
       setNote({ kind: "err", text: "复制失败，请手动选中上方令牌复制" });
+    }
+  }
+
+  async function createServerBackup() {
+    setBackupBusy(true);
+    try {
+      const result = await api.createBackup();
+      setNote({ kind: "ok", text: `已创建服务器备份 ${result.item.name}` });
+      await load();
+    } catch (error) {
+      setNote({ kind: "err", text: (error as Error).message });
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function removeServerBackup(name: string) {
+    if (!window.confirm(`删除服务器上的备份 ${name}？`)) return;
+    try {
+      await api.deleteBackup(name);
+      setNote({ kind: "ok", text: `已删除备份 ${name}` });
+      await load();
+    } catch (error) {
+      setNote({ kind: "err", text: (error as Error).message });
     }
   }
 
@@ -822,12 +855,67 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
                 放回数据目录覆盖原文件，再启动即可。
               </p>
               {isAdmin ? (
-                <a
-                  href="/api/admin/backup"
-                  className="inline-block rounded bg-ink-900 px-4 py-2 text-[12px] text-white"
-                >
-                  下载当前备份
-                </a>
+                <>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href="/api/admin/backup"
+                      className="inline-block rounded bg-ink-900 px-4 py-2 text-[12px] text-white"
+                    >
+                      下载当前备份
+                    </a>
+                    <button
+                      type="button"
+                      disabled={backupBusy}
+                      onClick={() => void createServerBackup()}
+                      className="rounded border border-slate-200 px-3 py-2 text-[12px] text-ink-600 hover:bg-slate-50 disabled:opacity-40"
+                    >
+                      {backupBusy ? "创建中…" : "立即创建服务器备份"}
+                    </button>
+                  </div>
+                  <p className="text-[10px] leading-relaxed text-ink-400">
+                    {backupInterval > 0
+                      ? `自动备份：每 ${backupInterval} 小时检查一次，最多保留 ${backupKeep} 份，保存在数据目录的 backups/（可用 KD_BACKUP_INTERVAL_HOURS / KD_BACKUP_KEEP 调整）。`
+                      : "自动备份已关闭（KD_BACKUP_INTERVAL_HOURS=0）；仍可手动创建或下载备份。"}
+                    服务器备份同样只在同一台机器上，重要数据请再拷到另一台机器。
+                  </p>
+                  <section>
+                    <h3 className="text-[11px] font-medium text-ink-600">服务器端备份</h3>
+                    <ul className="mt-2 divide-y divide-slate-100">
+                      {backups.map((item) => (
+                        <li key={item.name} className="flex flex-wrap items-center gap-2 py-2">
+                          <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-700">
+                            {item.name}
+                          </span>
+                          <span className="text-[10px] text-ink-400">
+                            {(item.size / 1024).toFixed(1)} KB ·{" "}
+                            {new Date(item.modified_at * 1000).toLocaleString("zh-CN", {
+                              month: "2-digit",
+                              day: "2-digit",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </span>
+                          <a
+                            href={`/api/admin/backups/${encodeURIComponent(item.name)}`}
+                            className="text-[10px] text-accent-600 hover:underline"
+                          >
+                            下载
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => void removeServerBackup(item.name)}
+                            className="text-[10px] text-ink-300 hover:text-red-500"
+                          >
+                            删除
+                          </button>
+                        </li>
+                      ))}
+                      {backups.length === 0 && (
+                        <p className="py-1 text-[11px] text-ink-300">暂无服务器端备份。</p>
+                      )}
+                    </ul>
+                  </section>
+                </>
               ) : (
                 <p className="text-[11px] text-ink-400">仅管理员可导出备份。</p>
               )}
