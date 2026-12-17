@@ -119,16 +119,17 @@ class AgentTaskStore:
         planner: str,
         steps: List[Step],
         request_id: str = "",
+        rerun_of: str = "",
     ) -> None:
         now = _now()
         with self.db.connect() as conn:
             conn.execute(
                 "INSERT INTO agent_tasks("
-                "id, workspace_id, request_id, question, generation_question, planner, status, stopped, "
+                "id, workspace_id, request_id, rerun_of, question, generation_question, planner, status, stopped, "
                 "answer, contexts_json, pending_index, error, created_at, updated_at"
-                ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
-                    task_id, workspace_id, request_id, question, generation_question, planner,
+                    task_id, workspace_id, request_id, rerun_of, question, generation_question, planner,
                     "running", "", "", "[]", 0, "", now, now,
                 ),
             )
@@ -171,6 +172,7 @@ class AgentTaskStore:
             "task_id": task["id"],
             "workspace": task["workspace_id"],
             "request_id": task["request_id"],
+            "rerun_of": task["rerun_of"],
             "question": task["question"],
             "planner": task["planner"],
             "status": task["status"],
@@ -195,7 +197,7 @@ class AgentTaskStore:
         query: str = "",
     ) -> List[Dict[str, Any]]:
         sql = (
-            "SELECT t.id, t.workspace_id, t.question, t.planner, t.status, t.stopped, "
+            "SELECT t.id, t.workspace_id, t.rerun_of, t.question, t.planner, t.status, t.stopped, "
             "t.answer, t.created_at, t.updated_at, "
             "(SELECT COUNT(*) FROM agent_steps s WHERE s.task_id=t.id) AS total_steps, "
             "(SELECT COUNT(*) FROM agent_steps s WHERE s.task_id=t.id AND s.status='done') AS done_steps, "
@@ -222,6 +224,7 @@ class AgentTaskStore:
             {
                 "task_id": row["id"],
                 "workspace": row["workspace_id"],
+                "rerun_of": row["rerun_of"],
                 "question": row["question"],
                 "planner": row["planner"],
                 "status": row["status"],
@@ -452,6 +455,7 @@ class TaskRuntime:
         workspace_id: str = "",
         generation_question: str = "",
         request_id: str = "",
+        rerun_of: str = "",
     ) -> Dict[str, Any]:
         question = (question or "").strip()
         if not question:
@@ -467,12 +471,12 @@ class TaskRuntime:
                 self.store.create(
                     task_id, workspace_id, question,
                     generation_question or question, planner_name, steps,
-                    request_id=request_id,
+                    request_id=request_id, rerun_of=rerun_of,
                 )
-                self.store.add_event(
-                    task_id, "created",
-                    f"planner={planner_name}; steps={len(steps)}",
-                )
+                created_detail = f"planner={planner_name}; steps={len(steps)}"
+                if rerun_of:
+                    created_detail += f"; rerun_of={rerun_of}"
+                self.store.add_event(task_id, "created", created_detail)
                 return self._advance_locked(task_id, kb)
 
     # ------------------------------------------------------------- resume
@@ -562,6 +566,27 @@ class TaskRuntime:
             self.store.update_task(task_id, status="running", stopped="", error="")
             self.store.add_event(task_id, "retry", "failed steps reset")
             return self._advance_locked(task_id, kb)
+
+    def rerun(self, task_id: str, kb: KnowledgeStore) -> Dict[str, Any]:
+        """Start a fresh task with the same question, keeping lineage to the old one."""
+        with self._lock_for(task_id):
+            source = self.store.get(task_id)
+            if source is None:
+                raise TaskNotFound("任务不存在")
+            if source["status"] not in TERMINAL_STATUSES:
+                raise TaskConflict(
+                    f"只有已结束任务可以再次运行，当前状态是 {source['status']}"
+                )
+            generation_question = (
+                self.store.generation_question(task_id) or source["question"]
+            )
+            return self.create(
+                kb,
+                source["question"],
+                workspace_id=source["workspace"],
+                generation_question=generation_question,
+                rerun_of=task_id,
+            )
 
     def delete(self, task_id: str) -> Dict[str, Any]:
         """Delete a terminal task; steps cascade, saved notes are kept."""

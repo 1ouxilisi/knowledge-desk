@@ -23,7 +23,7 @@ import threading
 from pathlib import Path
 from typing import Optional
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 # A column definition that can be appended to an existing table. Every column
 # in _SCHEMA is written in exactly this shape (name, type, optional default),
@@ -131,6 +131,7 @@ CREATE TABLE IF NOT EXISTS agent_tasks (
     id                  TEXT PRIMARY KEY,
     workspace_id        TEXT NOT NULL DEFAULT '',
     request_id          TEXT NOT NULL DEFAULT '',
+    rerun_of            TEXT NOT NULL DEFAULT '',
     question            TEXT NOT NULL,
     generation_question TEXT NOT NULL DEFAULT '',
     planner             TEXT NOT NULL DEFAULT 'rule',

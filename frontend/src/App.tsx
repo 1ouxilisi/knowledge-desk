@@ -205,6 +205,8 @@ export default function App() {
             ? await api.cancelAgentTask(taskId)
             : action === "retry"
             ? await api.retryAgentTask(taskId)
+            : action === "rerun"
+            ? await api.rerunAgentTask(taskId)
             : await api.resumeAgentTask(taskId);
         patch(messageId, (item) => ({
           ...item,

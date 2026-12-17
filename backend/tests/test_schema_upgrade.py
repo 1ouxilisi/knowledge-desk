@@ -60,7 +60,7 @@ def test_fresh_database_has_every_declared_column(tmp_path):
         "sessions": {"token", "user_id", "created_at", "expires_at"},
         "settings": {"key", "value"},
         "agent_tasks": {
-            "id", "workspace_id", "request_id", "question", "generation_question",
+            "id", "workspace_id", "request_id", "rerun_of", "question", "generation_question",
             "planner", "status", "stopped", "answer", "contexts_json",
             "pending_index", "error", "created_at", "updated_at",
         },

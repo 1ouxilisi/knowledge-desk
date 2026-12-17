@@ -678,3 +678,47 @@ def test_approval_approver_persists_in_step_event_report_and_api(tmp_path) -> No
     body = approved.json()
     assert body["steps"][0]["approver"] == "接口审核员"
     assert body["events"][2]["detail"].endswith("审批人：接口审核员")
+
+
+def test_rerun_creates_new_task_with_lineage(tmp_path) -> None:
+    _db, store, kb, runtime = _runtime(tmp_path)
+    source = runtime.create(kb, "知识库里有多少个文档和片段")
+    assert source["status"] == "completed"
+    rerun = runtime.rerun(source["task_id"], kb)
+    assert rerun["task_id"] != source["task_id"]
+    assert rerun["rerun_of"] == source["task_id"]
+    assert rerun["question"] == source["question"]
+    assert rerun["status"] == "completed"
+    assert rerun["events"][0]["event"] == "created"
+    assert f"rerun_of={source['task_id']}" in rerun["events"][0]["detail"]
+    assert "重跑自" in render_task_report(rerun)
+    assert store.get(source["task_id"])["status"] == "completed"
+
+    pending = runtime.create(kb, "记一条笔记：待审批不能再次运行")
+    with pytest.raises(TaskConflict):
+        runtime.rerun(pending["task_id"], kb)
+    rejected = runtime.approve(pending["task_id"], kb, approved=False)
+    assert rejected["status"] == "cancelled"
+    retry = runtime.rerun(pending["task_id"], kb)
+    assert retry["status"] == "awaiting_approval"
+    assert retry["rerun_of"] == pending["task_id"]
+
+
+def test_rerun_task_api_and_conflict_guard() -> None:
+    client = TestClient(app)
+    created = client.post(
+        "/api/agent/tasks", json={"message": "知识库里有多少个文档和片段"}
+    ).json()
+    assert created["status"] == "completed"
+    response = client.post(f"/api/agent/tasks/{created['task_id']}/rerun")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["task_id"] != created["task_id"]
+    assert body["rerun_of"] == created["task_id"]
+    assert body["status"] == "completed"
+
+    awaiting = client.post(
+        "/api/agent/tasks", json={"message": "记一条笔记：重跑冲突保护"}
+    ).json()
+    assert client.post(f"/api/agent/tasks/{awaiting['task_id']}/rerun").status_code == 409
+    assert client.post("/api/agent/tasks/not-a-task/rerun").status_code == 404

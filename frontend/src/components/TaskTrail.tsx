@@ -88,6 +88,14 @@ export default function TaskTrail({ task, busy, onAction }: Props) {
         <span className="rounded bg-white px-1.5 py-px font-mono text-[9px] text-ink-400 ring-1 ring-slate-200">
           {task.planner === "llm" ? "模型规划" : "规则规划"}
         </span>
+        {task.rerun_of && (
+          <span
+            title={`重跑自 ${task.rerun_of}`}
+            className="rounded bg-white px-1.5 py-px font-mono text-[9px] text-ink-400 ring-1 ring-slate-200"
+          >
+            重跑自 {task.rerun_of.slice(0, 6)}
+          </span>
+        )}
         <span className="rounded bg-white px-1.5 py-px font-mono text-[9px] text-ink-400 ring-1 ring-slate-200">
           {doneCount}/{task.steps.length} 步
         </span>
@@ -304,6 +312,19 @@ export default function TaskTrail({ task, busy, onAction }: Props) {
             className="rounded-lg px-2.5 py-1 text-[11px] text-ink-400 hover:text-ink-600 disabled:opacity-50"
           >
             取消任务
+          </button>
+        </div>
+      )}
+
+      {(task.status === "completed" || task.status === "cancelled") && (
+        <div className="mt-2 flex items-center gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onAction("rerun")}
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-ink-600 hover:bg-slate-50 disabled:opacity-50"
+          >
+            再次运行
           </button>
         </div>
       )}

@@ -103,6 +103,7 @@ export type AgentTask = {
   task_id: string;
   workspace: string;
   request_id?: string;
+  rerun_of?: string;
   question: string;
   planner: string;
   status: TaskStatus;
@@ -122,6 +123,7 @@ export type AgentTask = {
 export type AgentTaskSummary = {
   task_id: string;
   workspace: string;
+  rerun_of?: string;
   question: string;
   planner: string;
   status: TaskStatus;
@@ -141,7 +143,7 @@ export type AgentNote = {
   created_at: number;
 };
 
-export type TaskAction = "approve" | "reject" | "cancel" | "resume" | "retry";
+export type TaskAction = "approve" | "reject" | "cancel" | "resume" | "retry" | "rerun";
 
 export type Message = {
   id: string;

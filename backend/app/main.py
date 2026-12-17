@@ -921,6 +921,20 @@ def delete_agent_task(task_id: str) -> Dict[str, Any]:
         raise HTTPException(409, str(exc)) from exc
 
 
+@app.post("/api/agent/tasks/{task_id}/rerun")
+def rerun_agent_task(task_id: str) -> Dict[str, Any]:
+    """Create a fresh task with the same question and a lineage link to the source."""
+    kb = pick_store(_task_or_404(task_id)["workspace"])
+    try:
+        return AGENT_TASKS.rerun(task_id, kb)
+    except TaskNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except TaskConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except TaskError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @app.post("/api/agent/tasks/{task_id}/cancel")
 def cancel_agent_task(task_id: str) -> Dict[str, Any]:
     try:
