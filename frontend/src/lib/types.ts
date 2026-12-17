@@ -70,6 +70,7 @@ export type AgentTaskStep = {
   status: string;
   attempts: number;
   approved: boolean | null;
+  approver: string;
   approval_note: string;
   summary: string;
   elapsed_ms: number;

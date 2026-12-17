@@ -66,7 +66,7 @@ def test_fresh_database_has_every_declared_column(tmp_path):
         },
         "agent_steps": {
             "task_id", "idx", "tool", "args_json", "why", "status",
-            "attempts", "approved", "approval_note", "summary",
+            "attempts", "approved", "approver", "approval_note", "summary",
             "elapsed_ms", "error", "updated_at",
         },
         "agent_task_events": {

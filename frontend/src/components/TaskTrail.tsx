@@ -4,7 +4,7 @@ import type { AgentTask, TaskAction } from "../lib/types";
 type Props = {
   task: AgentTask;
   busy?: boolean;
-  onAction: (action: TaskAction, comment?: string) => void;
+  onAction: (action: TaskAction, comment?: string, approver?: string) => void;
 };
 
 const STATUS_LABEL: Record<string, string> = {
@@ -76,6 +76,7 @@ export default function TaskTrail({ task, busy, onAction }: Props) {
       ? task.pending.args.content
       : "";
   const [note, setNote] = useState("");
+  const [approver, setApprover] = useState("");
   const doneCount = task.steps.filter((step) => step.status === "done").length;
   const events = task.events ?? [];
   const chain = task.audit_chain;
@@ -153,9 +154,12 @@ export default function TaskTrail({ task, busy, onAction }: Props) {
                   {STEP_LABEL[step.status] ?? step.status}
                 </span>
               </div>
-              {step.approval_note && (
-                <p className="mt-1 rounded bg-white/70 px-2 py-0.5 text-[10px] text-ink-500 ring-1 ring-slate-100">
-                  审批意见：{step.approval_note}
+              {(step.approver || step.approval_note) && (
+                <p className="mt-1 flex flex-wrap gap-x-2 rounded bg-white/70 px-2 py-0.5 text-[10px] text-ink-500 ring-1 ring-slate-100">
+                  {step.approver && <span>审批人：{step.approver}</span>}
+                  {step.approval_note && (
+                    <span>审批意见：{step.approval_note}</span>
+                  )}
                 </p>
               )}
             </div>
@@ -226,18 +230,26 @@ export default function TaskTrail({ task, busy, onAction }: Props) {
             </p>
           )}
           <input
+            value={approver}
+            onChange={(event) => setApprover(event.target.value)}
+            maxLength={80}
+            disabled={busy}
+            placeholder="审批人（可选，留档到步骤与审计）"
+            className="mt-2 w-full rounded-lg border border-amber-200 bg-white px-2 py-1 text-[11px] text-ink-700 outline-none placeholder:text-ink-300 focus:border-amber-400 disabled:opacity-50"
+          />
+          <input
             value={note}
             onChange={(event) => setNote(event.target.value)}
             maxLength={500}
             disabled={busy}
             placeholder="审批意见（可选，会留档到步骤与审计事件）"
-            className="mt-2 w-full rounded-lg border border-amber-200 bg-white px-2 py-1 text-[11px] text-ink-700 outline-none placeholder:text-ink-300 focus:border-amber-400 disabled:opacity-50"
+            className="mt-1.5 w-full rounded-lg border border-amber-200 bg-white px-2 py-1 text-[11px] text-ink-700 outline-none placeholder:text-ink-300 focus:border-amber-400 disabled:opacity-50"
           />
           <div className="mt-2 flex flex-wrap gap-2">
             <button
               type="button"
               disabled={busy}
-              onClick={() => onAction("approve", note.trim())}
+              onClick={() => onAction("approve", note.trim(), approver.trim())}
               className="rounded-lg bg-accent-500 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-accent-600 disabled:opacity-50"
             >
               批准并继续
@@ -245,7 +257,7 @@ export default function TaskTrail({ task, busy, onAction }: Props) {
             <button
               type="button"
               disabled={busy}
-              onClick={() => onAction("reject", note.trim())}
+              onClick={() => onAction("reject", note.trim(), approver.trim())}
               className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-ink-600 hover:bg-slate-50 disabled:opacity-50"
             >
               拒绝

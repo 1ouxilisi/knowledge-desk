@@ -11,7 +11,7 @@ type Props = {
   onModeChange: (mode: ChatMode) => void;
   onSend: (text: string) => void;
   onStop: () => void;
-  onTaskAction: (messageId: string, taskId: string, action: TaskAction, comment?: string) => void;
+  onTaskAction: (messageId: string, taskId: string, action: TaskAction, comment?: string, approver?: string) => void;
   taskHistory: AgentTaskSummary[];
   notes: AgentNote[];
   onOpenTask: (taskId: string) => void;

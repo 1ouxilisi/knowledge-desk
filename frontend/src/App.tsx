@@ -193,14 +193,14 @@ export default function App() {
   }, []);
 
   const actOnTask = useCallback(
-    async (messageId: string, taskId: string, action: TaskAction, comment = "") => {
+    async (messageId: string, taskId: string, action: TaskAction, comment = "", approver = "") => {
       patch(messageId, (item) => ({ ...item, taskBusy: true, error: undefined }));
       try {
         const task =
           action === "approve"
-            ? await api.approveAgentTask(taskId, true, comment)
+            ? await api.approveAgentTask(taskId, true, comment, approver)
             : action === "reject"
-            ? await api.approveAgentTask(taskId, false, comment)
+            ? await api.approveAgentTask(taskId, false, comment, approver)
             : action === "cancel"
             ? await api.cancelAgentTask(taskId)
             : action === "retry"

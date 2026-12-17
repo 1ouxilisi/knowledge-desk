@@ -7,7 +7,7 @@ import StageTrail from "./StageTrail";
 
 type Props = {
   message: Message;
-  onTaskAction?: (messageId: string, taskId: string, action: TaskAction, comment?: string) => void;
+  onTaskAction?: (messageId: string, taskId: string, action: TaskAction, comment?: string, approver?: string) => void;
 };
 
 export default function MessageBubble({ message, onTaskAction }: Props) {
@@ -28,8 +28,8 @@ export default function MessageBubble({ message, onTaskAction }: Props) {
           <TaskTrail
             task={message.task}
             busy={message.taskBusy}
-            onAction={(action, comment) =>
-              onTaskAction?.(message.id, message.task!.task_id, action, comment)
+            onAction={(action, comment, approver) =>
+              onTaskAction?.(message.id, message.task!.task_id, action, comment, approver)
             }
           />
         ) : message.team ? (

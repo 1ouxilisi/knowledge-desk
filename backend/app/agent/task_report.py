@@ -104,18 +104,19 @@ def render_task_report(task: Dict[str, Any], generated_at: Optional[float] = Non
 
     if steps:
         lines.extend([
-            "| # | 工具 | 状态 | 尝试 | 耗时(ms) | 审批 | 审批意见 | 摘要 |",
-            "|---:|---|---|---:|---:|---|---|---|",
+            "| # | 工具 | 状态 | 尝试 | 耗时(ms) | 审批 | 审批人 | 审批意见 | 摘要 |",
+            "|---:|---|---|---:|---:|---|---|---|---|",
         ])
         for step in steps:
             lines.append(
-                "| {idx} | `{tool}` | {status} | {attempts} | {elapsed} | {approval} | {note} | {summary} |".format(
+                "| {idx} | `{tool}` | {status} | {attempts} | {elapsed} | {approval} | {approver} | {note} | {summary} |".format(
                     idx=int(step.get("index", 0)),
                     tool=_cell(step.get("tool", ""), 60),
                     status=_cell(step.get("status", ""), 40),
                     attempts=int(step.get("attempts", 0) or 0),
                     elapsed=int(step.get("elapsed_ms", 0) or 0),
                     approval=_approval_label(step),
+                    approver=_cell(step.get("approver", ""), 80),
                     note=_cell(step.get("approval_note", ""), 160),
                     summary=_cell(step.get("summary", ""), 160),
                 )
@@ -129,6 +130,7 @@ def render_task_report(task: Dict[str, Any], generated_at: Optional[float] = Non
                 f"- 用途：{_cell(step.get('why', ''), 300)}",
                 f"- 参数：`{_cell(args, 500)}`",
                 f"- 审批：{_approval_label(step)}",
+                f"- 审批人：{step.get('approver', '') or '—'}",
                 f"- 审批意见：{step.get('approval_note', '') or '—'}",
                 f"- 错误：{step.get('error', '') or '—'}",
                 "",

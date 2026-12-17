@@ -634,3 +634,47 @@ def test_recover_running_tasks_isolates_workspace_errors(tmp_path) -> None:
         "error": "RuntimeError: workspace missing",
     }]
     assert restarted.store.get(task["task_id"])["status"] == "running"
+
+
+def test_approval_approver_persists_in_step_event_report_and_api(tmp_path) -> None:
+    _db, _store, kb, runtime = _runtime(tmp_path)
+    task = runtime.create(kb, "记一条笔记：审批人留档")
+    done = runtime.approve(
+        task["task_id"], kb, approved=True,
+        comment="核验通过", approver=" 欧西 ",
+    )
+    assert done["steps"][0]["approver"] == "欧西"
+    assert done["events"][2]["detail"] == (
+        "save_note @step 0 · 核验通过 · 审批人：欧西"
+    )
+    report = render_task_report(done)
+    assert "| 欧西 |" in report
+    assert "- 审批人：欧西" in report
+
+    rejected_task = runtime.create(kb, "记一条笔记：拒绝审批人留档")
+    rejected = runtime.approve(
+        rejected_task["task_id"], kb, approved=False,
+        approver="张审核", comment="不合规",
+    )
+    assert rejected["steps"][0]["approver"] == "张审核"
+    assert rejected["events"][-1]["detail"].endswith(
+        "不合规 · 审批人：张审核"
+    )
+
+    client = TestClient(app)
+    api_task = client.post(
+        "/api/agent/tasks", json={"message": "记一条笔记：审批人接口校验"}
+    ).json()
+    too_long = client.post(
+        f"/api/agent/tasks/{api_task['task_id']}/approve",
+        json={"approved": True, "approver": "人" * 81},
+    )
+    assert too_long.status_code == 422
+    approved = client.post(
+        f"/api/agent/tasks/{api_task['task_id']}/approve",
+        json={"approved": True, "comment": "通过", "approver": "接口审核员"},
+    )
+    assert approved.status_code == 200
+    body = approved.json()
+    assert body["steps"][0]["approver"] == "接口审核员"
+    assert body["events"][2]["detail"].endswith("审批人：接口审核员")

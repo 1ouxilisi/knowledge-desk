@@ -83,6 +83,7 @@ def _step_view(row: Dict[str, Any]) -> Dict[str, Any]:
         "status": row["status"],
         "attempts": row["attempts"],
         "approved": None if row["approved"] is None else bool(row["approved"]),
+        "approver": row["approver"] or "",
         "approval_note": row["approval_note"] or "",
         "summary": row["summary"],
         "elapsed_ms": row["elapsed_ms"],
@@ -98,7 +99,7 @@ class AgentTaskStore:
         "pending_index", "error", "updated_at",
     }
     _STEP_FIELDS = {
-        "status", "attempts", "approved", "approval_note", "summary",
+        "status", "attempts", "approved", "approver", "approval_note", "summary",
         "elapsed_ms", "error", "updated_at",
     }
 
@@ -501,6 +502,7 @@ class TaskRuntime:
         kb: KnowledgeStore,
         approved: bool = True,
         comment: str = "",
+        approver: str = "",
     ) -> Dict[str, Any]:
         with self._lock_for(task_id):
             task = self.store.get(task_id)
@@ -512,23 +514,30 @@ class TaskRuntime:
             if pending is None:
                 raise TaskConflict("没有待审批步骤")
             note = (comment or "").strip()
+            reviewer = (approver or "").strip()
             if len(note) > 500:
                 raise TaskError("审批意见不能超过 500 字")
+            if len(reviewer) > 80:
+                raise TaskError("审批人不能超过 80 字")
             idx = pending["index"]
             detail = f"{pending['tool']} @step {idx}"
             if note:
                 detail += f" · {note}"
+            if reviewer:
+                detail += f" · 审批人：{reviewer}"
             if approved:
                 self.store.update_step(
                     task_id, idx, approved=1, status="pending",
-                    approval_note=note, summary="已批准，继续执行", error="",
+                    approver=reviewer, approval_note=note,
+                    summary="已批准，继续执行", error="",
                 )
                 self.store.update_task(task_id, status="running")
                 self.store.add_event(task_id, "approved", detail)
                 return self._advance_locked(task_id, kb)
             self.store.update_step(
                 task_id, idx, approved=0, status="rejected",
-                approval_note=note, summary="人工拒绝，已取消", error="",
+                approver=reviewer, approval_note=note,
+                summary="人工拒绝，已取消", error="",
             )
             self.store.update_task(
                 task_id, status="cancelled", stopped="approval_rejected", pending_index=idx,
