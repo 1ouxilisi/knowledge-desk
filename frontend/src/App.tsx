@@ -313,6 +313,16 @@ export default function App() {
     [patch, refreshPanel]
   );
 
+  const verifyTaskAudit = useCallback(
+    async (messageId: string, taskId: string) => {
+      const chain = await api.verifyAgentTaskAudit(taskId);
+      patch(messageId, (item) =>
+        item.task ? { ...item, task: { ...item.task, audit_chain: chain } } : item
+      );
+    },
+    [patch]
+  );
+
   const openTask = useCallback(
     async (taskId: string) => {
       try {
@@ -645,6 +655,7 @@ export default function App() {
             onSend={send}
             onStop={stop}
             onTaskAction={actOnTask}
+            onVerifyTaskAudit={verifyTaskAudit}
             taskHistory={taskHistory}
             taskTotal={taskTotal}
             taskLoadingMore={taskLoadingMore}

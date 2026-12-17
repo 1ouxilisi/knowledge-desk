@@ -6,6 +6,7 @@ type Props = {
   busy?: boolean;
   onAction: (action: TaskAction, comment?: string, approver?: string) => void;
   onOpenTask?: (taskId: string) => void;
+  onVerifyAudit?: () => Promise<void>;
 };
 
 const STATUS_LABEL: Record<string, string> = {
@@ -71,13 +72,15 @@ function stepMark(status: string, index: number): string {
   return String(index + 1);
 }
 
-export default function TaskTrail({ task, busy, onAction, onOpenTask }: Props) {
+export default function TaskTrail({ task, busy, onAction, onOpenTask, onVerifyAudit }: Props) {
   const pendingContent =
     task.pending && typeof task.pending.args.content === "string"
       ? task.pending.args.content
       : "";
   const [note, setNote] = useState("");
   const [approver, setApprover] = useState("");
+  const [verifying, setVerifying] = useState(false);
+  const [verifyError, setVerifyError] = useState(false);
   const doneCount = task.steps.filter((step) => step.status === "done").length;
   const events = task.events ?? [];
   const chain = task.audit_chain;
@@ -226,6 +229,33 @@ export default function TaskTrail({ task, busy, onAction, onOpenTask }: Props) {
               </span>
             )}
           </summary>
+          <div className="mt-1.5 flex items-center justify-between gap-2">
+            <span className="text-[9px] text-ink-300">
+              重新计算事件哈希并核对链条断点
+            </span>
+            <button
+              type="button"
+              disabled={verifying || !onVerifyAudit}
+              onClick={async () => {
+                if (!onVerifyAudit || verifying) return;
+                setVerifying(true);
+                setVerifyError(false);
+                try {
+                  await onVerifyAudit();
+                } catch {
+                  setVerifyError(true);
+                } finally {
+                  setVerifying(false);
+                }
+              }}
+              className="shrink-0 rounded border border-slate-200 bg-white px-2 py-0.5 text-[9px] font-medium text-accent-600 hover:bg-accent-50 disabled:opacity-50"
+            >
+              {verifying ? "校验中…" : "重新校验"}
+            </button>
+          </div>
+          {verifyError && (
+            <p className="mt-1 text-[9px] text-red-500">校验请求失败，请稍后重试</p>
+          )}
           <div className="mt-1.5 flex flex-col gap-1">
             {events.map((event, index) => (
               <div

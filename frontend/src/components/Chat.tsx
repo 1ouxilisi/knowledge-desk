@@ -12,6 +12,7 @@ type Props = {
   onSend: (text: string) => void;
   onStop: () => void;
   onTaskAction: (messageId: string, taskId: string, action: TaskAction, comment?: string, approver?: string) => void;
+  onVerifyTaskAudit: (messageId: string, taskId: string) => Promise<void>;
   taskHistory: AgentTaskSummary[];
   taskTotal: number;
   taskLoadingMore: boolean;
@@ -83,6 +84,7 @@ export default function Chat({
   onSend,
   onStop,
   onTaskAction,
+  onVerifyTaskAudit,
   taskHistory,
   taskTotal,
   taskLoadingMore,
@@ -204,6 +206,7 @@ export default function Chat({
               key={message.id}
               message={message}
               onTaskAction={onTaskAction}
+              onVerifyTaskAudit={onVerifyTaskAudit}
               onOpenTask={onOpenTask}
             />
           ))}
