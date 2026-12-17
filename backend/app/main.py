@@ -28,7 +28,7 @@ from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -36,6 +36,7 @@ from . import api_admin
 from .agent import loop as agent_loop
 from .agent import team as agent_team
 from .agent.runtime import AgentTaskStore, TaskConflict, TaskError, TaskNotFound, TaskRuntime
+from .agent.task_report import render_task_report
 from .auth import ensure_bootstrap_admin
 from .config import settings
 from .db import Database, default_db_path
@@ -801,6 +802,21 @@ def list_agent_tasks(
             query=q or "",
         )
     }
+
+
+@app.get("/api/agent/tasks/{task_id}/report")
+def export_agent_task_report(task_id: str) -> Response:
+    """Download a Markdown audit report with steps, approvals, evidence and events."""
+    task = _task_or_404(task_id)
+    return Response(
+        content=render_task_report(task),
+        media_type="text/markdown; charset=utf-8",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="knowledge-desk-task-{task_id}.md"'
+            )
+        },
+    )
 
 
 @app.get("/api/agent/tasks/{task_id}")

@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from app.agent import runtime as runtime_mod
 from app.agent.planner import Step
 from app.agent.runtime import AgentTaskStore, TaskConflict, TaskRuntime
+from app.agent.task_report import render_task_report
 from app.db import Database
 from app.main import app
 from app.rag.llm import MockProvider
@@ -425,3 +426,57 @@ def test_approval_comment_persists_in_step_event_and_api(tmp_path) -> None:
     body = approved.json()
     assert body["steps"][0]["approval_note"] == "通过接口批准"
     assert body["events"][2]["detail"].endswith("· 通过接口批准")
+
+
+def test_task_report_contains_steps_approval_evidence_and_events(tmp_path) -> None:
+    _db, _store, kb, runtime = _runtime(tmp_path)
+    task = runtime.create(kb, "知识库里有多少个文档和片段")
+    assert task["status"] == "completed"
+    report = render_task_report(task, generated_at=1700000000)
+    assert report.startswith("# Knowledge Desk 任务审计报告")
+    assert task["task_id"] in report
+    assert "## 步骤" in report
+    assert "`doc_stats`" in report
+    assert "## 证据" in report
+    assert "## 审计时间线" in report
+    assert "| 创建 |" in report
+    assert "| 完成 |" in report
+    assert "1970-01-01" not in report  # timestamp is UTC formatted, current epoch is 2023
+
+    saved = runtime.create(kb, "记一条笔记：导出报告测试")
+    pending_report = render_task_report(saved)
+    assert "待审批" in pending_report
+    assert "（暂无答案）" in pending_report
+
+    done = runtime.approve(
+        saved["task_id"], kb, approved=True, comment="内容已核对，同意入库",
+    )
+    done_report = render_task_report(done, generated_at=1700000000)
+    assert "已批准" in done_report
+    assert "内容已核对，同意入库" in done_report
+    assert "2023-11-14" in done_report
+    assert "save_note @step 0 · 内容已核对，同意入库" in done_report
+    assert "| 人工批准 |" in done_report
+
+
+def test_task_report_api_returns_markdown_attachment() -> None:
+    client = TestClient(app)
+    created = client.post(
+        "/api/agent/tasks", json={"message": "记一条笔记：报告下载接口"}
+    ).json()
+    task_id = created["task_id"]
+    approved = client.post(
+        f"/api/agent/tasks/{task_id}/approve",
+        json={"approved": True, "comment": "接口审批通过"},
+    )
+    assert approved.status_code == 200
+
+    response = client.get(f"/api/agent/tasks/{task_id}/report")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/markdown")
+    assert "attachment" in response.headers["content-disposition"]
+    assert f"knowledge-desk-task-{task_id}.md" in response.headers["content-disposition"]
+    assert f"`{task_id}`" in response.text
+    assert "接口审批通过" in response.text
+    assert "## 审计时间线" in response.text
+    assert client.get("/api/agent/tasks/not-a-task/report").status_code == 404

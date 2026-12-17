@@ -1,0 +1,157 @@
+"""Render a durable task as a human-readable Markdown audit report.
+
+The task detail API is JSON for machines; this renderer is for the human who
+needs to attach evidence to a ticket, review an approval, or archive what the
+agent did. It contains no secrets: only fields already returned by the task API.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
+_EVENT_LABEL = {
+    "created": "创建",
+    "awaiting_approval": "等待审批",
+    "approved": "人工批准",
+    "rejected": "人工拒绝",
+    "cancelled": "取消",
+    "retry": "重试",
+    "resumed": "恢复",
+    "completed": "完成",
+    "failed": "失败",
+}
+
+
+def _when(seconds: Any) -> str:
+    try:
+        value = float(seconds)
+    except (TypeError, ValueError):
+        return "—"
+    return datetime.fromtimestamp(value, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def _cell(value: Any, limit: int = 240) -> str:
+    text = str(value if value is not None else "")
+    text = text.replace("\\", "\\\\").replace("|", "\\|")
+    text = text.replace("\r", " ").replace("\n", " ").strip()
+    if len(text) > limit:
+        text = text[:limit].rstrip() + "…"
+    return text or "—"
+
+
+def _approval_label(step: Dict[str, Any]) -> str:
+    approved = step.get("approved")
+    if approved is True:
+        return "已批准"
+    if approved is False:
+        return "已拒绝"
+    if step.get("status") == "awaiting_approval":
+        return "待审批"
+    return "—"
+
+
+def _quote(text: str) -> List[str]:
+    lines = (text or "").splitlines() or [""]
+    return [f"> {line}".rstrip() for line in lines]
+
+
+def render_task_report(task: Dict[str, Any], generated_at: Optional[float] = None) -> str:
+    """Return a self-contained Markdown report for one task."""
+    now = generated_at if generated_at is not None else datetime.now(timezone.utc).timestamp()
+    steps = task.get("steps") or []
+    events = task.get("events") or []
+    contexts = task.get("contexts") or []
+
+    lines: List[str] = [
+        "# Knowledge Desk 任务审计报告",
+        "",
+        f"- 任务 ID：`{task.get('task_id', '')}`",
+        f"- 工作区：`{task.get('workspace', '') or 'default'}`",
+        f"- 请求幂等键：`{task.get('request_id', '') or '—'}`",
+        f"- 规划器：{task.get('planner', '') or '—'}",
+        f"- 状态：{task.get('status', '') or '—'}",
+        f"- 停止原因：{task.get('stopped', '') or '—'}",
+        f"- 创建时间：{_when(task.get('created_at'))}",
+        f"- 更新时间：{_when(task.get('updated_at'))}",
+        f"- 拒答：{'是' if task.get('refused') else '否'}",
+        f"- 错误：{task.get('error', '') or '—'}",
+        f"- 报告生成时间：{_when(now)}",
+        "",
+        "## 问题",
+        "",
+        str(task.get("question", "") or "—"),
+        "",
+        "## 结论",
+        "",
+        str(task.get("answer", "") or "（暂无答案）"),
+        "",
+        "## 步骤",
+        "",
+    ]
+
+    if steps:
+        lines.extend([
+            "| # | 工具 | 状态 | 尝试 | 耗时(ms) | 审批 | 审批意见 | 摘要 |",
+            "|---:|---|---|---:|---:|---|---|---|",
+        ])
+        for step in steps:
+            lines.append(
+                "| {idx} | `{tool}` | {status} | {attempts} | {elapsed} | {approval} | {note} | {summary} |".format(
+                    idx=int(step.get("index", 0)),
+                    tool=_cell(step.get("tool", ""), 60),
+                    status=_cell(step.get("status", ""), 40),
+                    attempts=int(step.get("attempts", 0) or 0),
+                    elapsed=int(step.get("elapsed_ms", 0) or 0),
+                    approval=_approval_label(step),
+                    note=_cell(step.get("approval_note", ""), 160),
+                    summary=_cell(step.get("summary", ""), 160),
+                )
+            )
+        lines.extend(["", "### 步骤详情", ""])
+        for step in steps:
+            args = step.get("args") or {}
+            lines.extend([
+                f"#### 步骤 {int(step.get('index', 0))} · `{step.get('tool', '')}`",
+                "",
+                f"- 用途：{_cell(step.get('why', ''), 300)}",
+                f"- 参数：`{_cell(args, 500)}`",
+                f"- 审批：{_approval_label(step)}",
+                f"- 审批意见：{step.get('approval_note', '') or '—'}",
+                f"- 错误：{step.get('error', '') or '—'}",
+                "",
+            ])
+    else:
+        lines.extend(["（没有执行步骤）", ""])
+
+    lines.extend(["## 证据", ""])
+    if contexts:
+        for index, context in enumerate(contexts, start=1):
+            title = context.get("title") or "资料"
+            score = context.get("score")
+            suffix = f"（score={score}）" if score is not None else ""
+            lines.extend([
+                f"### {index}. {title}{suffix}",
+                "",
+                *_quote(str(context.get("text", "") or "")),
+                "",
+            ])
+    else:
+        lines.extend(["（没有召回证据）", ""])
+
+    lines.extend(["## 审计时间线", ""])
+    if events:
+        lines.extend(["| 时间 | 事件 | 详情 |", "|---|---|---|"])
+        for event in events:
+            name = str(event.get("event", "") or "")
+            lines.append(
+                "| {at} | {event} | {detail} |".format(
+                    at=_when(event.get("at")),
+                    event=_cell(_EVENT_LABEL.get(name, name), 40),
+                    detail=_cell(event.get("detail", ""), 400),
+                )
+            )
+    else:
+        lines.append("（没有审计事件）")
+    lines.append("")
+    return "\n".join(lines)

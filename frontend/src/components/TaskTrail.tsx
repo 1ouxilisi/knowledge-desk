@@ -100,6 +100,13 @@ export default function TaskTrail({ task, busy, onAction }: Props) {
         <span className="ml-auto font-mono text-[9px] text-ink-300">
           {task.task_id}
         </span>
+        <a
+          href={`/api/agent/tasks/${task.task_id}/report`}
+          download={`knowledge-desk-task-${task.task_id}.md`}
+          className="shrink-0 rounded bg-white px-1.5 py-px text-[9px] text-accent-600 ring-1 ring-slate-200 transition-colors hover:bg-accent-50"
+        >
+          导出报告
+        </a>
       </div>
 
       <div className="mt-2 flex flex-col gap-1.5">
