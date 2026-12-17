@@ -118,9 +118,15 @@ export const api = {
   audit: (limit = 100) => request<{ items: AuditEntry[] }>(`/api/admin/audit?limit=${limit}`),
 
   // Durable agent tasks (Agent 3.0)
-  listAgentTasks: (workspace?: string, limit = 20) => {
+  listAgentTasks: (
+    workspace?: string,
+    limit = 20,
+    filters?: { status?: string; q?: string }
+  ) => {
     const params = new URLSearchParams({ limit: String(limit) });
     if (workspace) params.set("workspace", workspace);
+    if (filters?.status) params.set("status", filters.status);
+    if (filters?.q) params.set("q", filters.q);
     return request<{ items: AgentTaskSummary[] }>(`/api/agent/tasks?${params.toString()}`);
   },
   getAgentTask: (taskId: string) => request<AgentTask>(`/api/agent/tasks/${taskId}`),

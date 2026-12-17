@@ -24,7 +24,7 @@ import threading
 import time
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -786,9 +786,20 @@ def create_agent_task(req: ChatRequest) -> Dict[str, Any]:
 def list_agent_tasks(
     workspace: Optional[str] = None,
     limit: int = Query(default=20, ge=1, le=100),
+    status: Optional[Literal[
+        "running", "awaiting_approval", "completed", "cancelled", "failed"
+    ]] = None,
+    q: Optional[str] = Query(default=None, max_length=100),
 ) -> Dict[str, Any]:
-    """Recent durable tasks, newest first; used by the task-mode history panel."""
-    return {"items": TASK_STORE.list_tasks(workspace or _default_workspace_id, limit)}
+    """Recent durable tasks, newest first; supports status and question filters."""
+    return {
+        "items": TASK_STORE.list_tasks(
+            workspace or _default_workspace_id,
+            limit,
+            status=status or "",
+            query=q or "",
+        )
+    }
 
 
 @app.get("/api/agent/tasks/{task_id}")

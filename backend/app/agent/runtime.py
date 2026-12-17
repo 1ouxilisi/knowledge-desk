@@ -180,17 +180,37 @@ class AgentTaskStore:
             "updated_at": task["updated_at"],
         }
 
-    def list_tasks(self, workspace_id: str, limit: int = 20) -> List[Dict[str, Any]]:
-        rows = self.db.query(
+    def list_tasks(
+        self,
+        workspace_id: str,
+        limit: int = 20,
+        status: str = "",
+        query: str = "",
+    ) -> List[Dict[str, Any]]:
+        sql = (
             "SELECT t.id, t.workspace_id, t.question, t.planner, t.status, t.stopped, "
             "t.answer, t.created_at, t.updated_at, "
             "(SELECT COUNT(*) FROM agent_steps s WHERE s.task_id=t.id) AS total_steps, "
             "(SELECT COUNT(*) FROM agent_steps s WHERE s.task_id=t.id AND s.status='done') AS done_steps, "
             "(SELECT tool FROM agent_steps s WHERE s.task_id=t.id AND s.status='awaiting_approval' LIMIT 1) AS pending_tool "
-            "FROM agent_tasks t WHERE t.workspace_id=? "
-            "ORDER BY t.updated_at DESC, t.created_at DESC LIMIT ?",
-            (workspace_id, limit),
+            "FROM agent_tasks t WHERE t.workspace_id=?"
         )
+        params: List[Any] = [workspace_id]
+        if status:
+            sql += " AND t.status=?"
+            params.append(status)
+        if query.strip():
+            escaped = (
+                query.strip()
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_")
+            )
+            sql += " AND t.question LIKE ? ESCAPE '\\'"
+            params.append(f"%{escaped}%")
+        sql += " ORDER BY t.updated_at DESC, t.created_at DESC LIMIT ?"
+        params.append(limit)
+        rows = self.db.query(sql, tuple(params))
         return [
             {
                 "task_id": row["id"],

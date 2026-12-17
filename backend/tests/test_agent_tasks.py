@@ -229,6 +229,18 @@ def test_task_list_endpoint_returns_recent_tasks() -> None:
 
     assert client.get("/api/agent/tasks", params={"limit": 0}).status_code == 422
     assert client.get("/api/agent/tasks", params={"limit": 101}).status_code == 422
+    assert client.get("/api/agent/tasks", params={"status": "bogus"}).status_code == 422
+
+    token = message.split("测试", 1)[1].strip()
+    searched = client.get("/api/agent/tasks", params={"q": token}).json()["items"]
+    assert [item["task_id"] for item in searched] == [task_id]
+    awaiting = client.get(
+        "/api/agent/tasks", params={"status": "awaiting_approval", "q": token}
+    ).json()["items"]
+    assert [item["task_id"] for item in awaiting] == [task_id]
+    assert client.get(
+        "/api/agent/tasks", params={"status": "cancelled", "q": token}
+    ).json()["items"] == []
 
 
 def test_task_create_is_idempotent_by_request_id() -> None:

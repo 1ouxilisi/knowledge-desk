@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { AgentNote, AgentTaskSummary } from "../lib/types";
 
 type Props = {
@@ -34,7 +35,17 @@ function formatTime(seconds: number): string {
 }
 
 export default function TaskHistory({ items, notes, onOpen, onDelete, onRefresh }: Props) {
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
   if (items.length === 0 && notes.length === 0) return null;
+
+  const keyword = query.trim().toLowerCase();
+  const visible = items.filter(
+    (item) =>
+      (statusFilter === "all" || item.status === statusFilter) &&
+      (!keyword || item.question.toLowerCase().includes(keyword))
+  );
+
   return (
     <div className="mb-4 grid gap-3 md:grid-cols-2">
       {items.length > 0 && (
@@ -50,8 +61,28 @@ export default function TaskHistory({ items, notes, onOpen, onDelete, onRefresh 
           刷新
         </button>
       </div>
+      <div className="mt-2 flex items-center gap-1.5">
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="搜索任务…"
+          className="min-w-0 flex-1 rounded-lg border border-slate-200 px-2 py-1 text-[10px] text-ink-700 outline-none placeholder:text-ink-300 focus:border-accent-500"
+        />
+        <select
+          value={statusFilter}
+          onChange={(event) => setStatusFilter(event.target.value)}
+          className="shrink-0 rounded-lg border border-slate-200 bg-white px-1.5 py-1 text-[10px] text-ink-600 outline-none focus:border-accent-500"
+        >
+          <option value="all">全部状态</option>
+          <option value="awaiting_approval">待审批</option>
+          <option value="completed">已完成</option>
+          <option value="failed">失败</option>
+          <option value="cancelled">已取消</option>
+          <option value="running">执行中</option>
+        </select>
+      </div>
       <div className="mt-2 flex flex-col divide-y divide-slate-100">
-        {items.slice(0, 8).map((item) => (
+        {visible.slice(0, 8).map((item) => (
           <div key={item.task_id} className="flex items-center gap-2 py-1.5">
             <button
               type="button"
@@ -88,6 +119,9 @@ export default function TaskHistory({ items, notes, onOpen, onDelete, onRefresh 
             )}
           </div>
         ))}
+        {visible.length === 0 && (
+          <p className="py-2 text-center text-[10px] text-ink-300">没有匹配的任务</p>
+        )}
       </div>
       </div>
       )}
