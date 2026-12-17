@@ -244,6 +244,17 @@ class AgentTaskStore:
             counts[str(row["status"])] = int(row["n"])
         return counts
 
+    def list_running_tasks(self) -> List[Dict[str, str]]:
+        """Tasks left running by a crashed process, oldest first."""
+        rows = self.db.query(
+            "SELECT id, workspace_id FROM agent_tasks "
+            "WHERE status='running' ORDER BY updated_at, created_at"
+        )
+        return [
+            {"task_id": str(row["id"]), "workspace_id": str(row["workspace_id"] or "")}
+            for row in rows
+        ]
+
     def delete(self, task_id: str) -> None:
         self.db.execute("DELETE FROM agent_tasks WHERE id=?", (task_id,))
 
@@ -469,7 +480,9 @@ class TaskRuntime:
         with self._lock_for(task_id):
             return self._advance_locked(task_id, kb)
 
-    def resume(self, task_id: str, kb: KnowledgeStore) -> Dict[str, Any]:
+    def resume(
+        self, task_id: str, kb: KnowledgeStore, reason: str = "process restart recovery"
+    ) -> Dict[str, Any]:
         """Resume a running task after a process restart; terminal states conflict."""
         with self._lock_for(task_id):
             task = self.store.get(task_id)
@@ -479,7 +492,7 @@ class TaskRuntime:
                 raise TaskConflict("任务在等待审批，请调用 approve")
             if task["status"] in TERMINAL_STATUSES:
                 raise TaskConflict(f"任务已结束：{task['status']}")
-            self.store.add_event(task_id, "resumed", "process restart recovery")
+            self.store.add_event(task_id, "resumed", reason)
             return self._advance_locked(task_id, kb)
 
     def approve(
@@ -758,3 +771,42 @@ class TaskRuntime:
         )
         self.store.add_event(task_id, "completed", f"stopped={final_stopped}")
         return self.store.get(task_id)  # type: ignore[return-value]
+
+
+def recover_running_tasks(
+    task_store: AgentTaskStore,
+    runtime: TaskRuntime,
+    resolve_store,
+) -> List[Dict[str, Any]]:
+    """Recover tasks left in ``running`` by a previous process.
+
+    Called automatically on service startup. A bad workspace or a race with a
+    manual resume must not stop the rest of the recovery pass, so each task is
+    isolated and reported in the returned list.
+    """
+    results: List[Dict[str, Any]] = []
+    for row in task_store.list_running_tasks():
+        task_id = row["task_id"]
+        workspace_id = row["workspace_id"]
+        try:
+            kb = resolve_store(workspace_id)
+            task = runtime.resume(task_id, kb, reason="automatic startup recovery")
+            results.append({
+                "task_id": task_id,
+                "status": task["status"],
+                "error": "",
+            })
+        except TaskConflict:
+            task = task_store.get(task_id)
+            results.append({
+                "task_id": task_id,
+                "status": task["status"] if task is not None else "missing",
+                "error": "",
+            })
+        except Exception as exc:  # one broken task must not block startup
+            results.append({
+                "task_id": task_id,
+                "status": "error",
+                "error": f"{type(exc).__name__}: {exc}",
+            })
+    return results

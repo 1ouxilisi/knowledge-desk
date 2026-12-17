@@ -19,10 +19,12 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sys
 import tempfile
 import threading
 import time
 from collections import OrderedDict
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
@@ -35,7 +37,14 @@ from pydantic import BaseModel, Field
 from . import api_admin
 from .agent import loop as agent_loop
 from .agent import team as agent_team
-from .agent.runtime import AgentTaskStore, TaskConflict, TaskError, TaskNotFound, TaskRuntime
+from .agent.runtime import (
+    AgentTaskStore,
+    TaskConflict,
+    TaskError,
+    TaskNotFound,
+    TaskRuntime,
+    recover_running_tasks,
+)
 from .agent.task_report import render_task_report
 from .auth import ensure_bootstrap_admin
 from .config import settings
@@ -107,7 +116,31 @@ TASK_STORE = AgentTaskStore(_task_database)
 provider = build_provider()
 AGENT_TASKS = TaskRuntime(TASK_STORE, provider)
 
-app = FastAPI(title="Knowledge Desk", version="3.0.0")
+def _recover_tasks_worker(application: FastAPI) -> None:
+    results = recover_running_tasks(TASK_STORE, AGENT_TASKS, pick_store)
+    application.state.task_recovery = results
+    for item in results:
+        if item.get("error"):
+            print(
+                f"[knowledge-desk] task recovery failed {item['task_id']}: {item['error']}",
+                file=sys.stderr,
+                flush=True,
+            )
+
+
+@asynccontextmanager
+async def _lifespan(application: FastAPI):
+    """Resume tasks left ``running`` by a crashed process without blocking boot."""
+    threading.Thread(
+        target=_recover_tasks_worker,
+        args=(application,),
+        daemon=True,
+        name="task-recovery",
+    ).start()
+    yield
+
+
+app = FastAPI(title="Knowledge Desk", version="3.0.0", lifespan=_lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],

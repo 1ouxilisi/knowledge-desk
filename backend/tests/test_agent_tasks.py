@@ -9,7 +9,12 @@ from fastapi.testclient import TestClient
 
 from app.agent import runtime as runtime_mod
 from app.agent.planner import Step
-from app.agent.runtime import AgentTaskStore, TaskConflict, TaskRuntime
+from app.agent.runtime import (
+    AgentTaskStore,
+    TaskConflict,
+    TaskRuntime,
+    recover_running_tasks,
+)
 from app.agent.task_report import render_task_report
 from app.db import Database
 from app.main import app
@@ -586,3 +591,46 @@ def test_audit_verify_api_and_report_chain() -> None:
     assert "审计链校验：通过（4 条事件）" in report
     assert "| 事件哈希 |" in report
     assert client.get("/api/agent/tasks/not-a-task/audit/verify").status_code == 404
+
+
+def test_recover_running_tasks_on_startup_resumes_crashed_and_skips_pending(tmp_path) -> None:
+    db, store, kb, runtime = _runtime(tmp_path)
+    crashed = runtime.create(kb, "记一条笔记：启动自动恢复只写一次")
+    pending = runtime.create(kb, "记一条笔记：等待审批不应被自动恢复")
+    assert pending["status"] == "awaiting_approval"
+    db.execute("UPDATE agent_tasks SET status='running' WHERE id=?", (crashed["task_id"],))
+    db.execute(
+        "UPDATE agent_steps SET status='running', approved=1, attempts=1 WHERE task_id=?",
+        (crashed["task_id"],),
+    )
+
+    restarted_store = AgentTaskStore(db)
+    restarted = TaskRuntime(restarted_store, MockProvider())
+    results = recover_running_tasks(restarted_store, restarted, lambda _ws: kb)
+    assert results == [{"task_id": crashed["task_id"], "status": "completed", "error": ""}]
+    done = restarted_store.get(crashed["task_id"])
+    assert done is not None and done["status"] == "completed"
+    assert len(restarted_store.list_notes("")) == 1
+    resumed = [e for e in done["events"] if e["event"] == "resumed"]
+    assert resumed and resumed[0]["detail"] == "automatic startup recovery"
+    assert restarted_store.get(pending["task_id"])["status"] == "awaiting_approval"
+    assert recover_running_tasks(restarted_store, restarted, lambda _ws: kb) == []
+
+
+def test_recover_running_tasks_isolates_workspace_errors(tmp_path) -> None:
+    db, store, kb, runtime = _runtime(tmp_path)
+    task = runtime.create(kb, "记一条笔记：恢复失败隔离")
+    db.execute("UPDATE agent_tasks SET status='running' WHERE id=?", (task["task_id"],))
+
+    restarted = TaskRuntime(AgentTaskStore(db), MockProvider())
+
+    def broken_resolver(_workspace: str):
+        raise RuntimeError("workspace missing")
+
+    results = recover_running_tasks(restarted.store, restarted, broken_resolver)
+    assert results == [{
+        "task_id": task["task_id"],
+        "status": "error",
+        "error": "RuntimeError: workspace missing",
+    }]
+    assert restarted.store.get(task["task_id"])["status"] == "running"
