@@ -64,6 +64,7 @@ def test_fresh_database_has_every_declared_column(tmp_path):
             "planner", "status", "stopped", "answer", "contexts_json",
             "pending_index", "error", "created_at", "updated_at",
         },
+        "agent_task_events": {"id", "task_id", "at", "event", "detail"},
     }
     for table, columns in expected.items():
         actual = {row[1] for row in db.query(f"PRAGMA table_info({table})")}

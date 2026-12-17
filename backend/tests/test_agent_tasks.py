@@ -364,3 +364,23 @@ def test_saved_notes_are_readable_as_agent_memory(tmp_path) -> None:
     assert listed["steps"][0]["tool"] == "list_notes"
     assert "0.6 和 0.4" in listed["answer"]
     assert len(store.list_notes("")) == 1
+
+
+def test_task_events_record_lifecycle_and_cascade(tmp_path) -> None:
+    _db, store, kb, runtime = _runtime(tmp_path)
+    task = runtime.create(kb, "记一条笔记：审计事件验证")
+    task_id = task["task_id"]
+    assert [e["event"] for e in task["events"]] == ["created", "awaiting_approval"]
+
+    done = runtime.approve(task_id, kb, approved=True)
+    assert [e["event"] for e in done["events"]] == [
+        "created", "awaiting_approval", "approved", "completed",
+    ]
+    assert done["events"][1]["detail"] == "save_note @step 0"
+
+    cancelled = runtime.create(kb, "记一条笔记：取消事件验证")
+    rejected = runtime.approve(cancelled["task_id"], kb, approved=False)
+    assert rejected["events"][-1]["event"] == "rejected"
+
+    assert store.delete(task_id) is None  # delete() returns None; API wraps it
+    assert store.events(task_id) == []

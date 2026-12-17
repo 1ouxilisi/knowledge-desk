@@ -75,6 +75,12 @@ export type AgentTaskStep = {
   error: string;
 };
 
+export type AgentTaskEvent = {
+  at: number;
+  event: string;
+  detail: string;
+};
+
 export type AgentTaskContext = {
   title?: string;
   text?: string;
@@ -95,6 +101,7 @@ export type AgentTask = {
   contexts: AgentTaskContext[];
   steps: AgentTaskStep[];
   pending: AgentTaskStep | null;
+  events?: AgentTaskEvent[];
   error: string;
   created_at: number;
   updated_at: number;

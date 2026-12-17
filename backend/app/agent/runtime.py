@@ -175,6 +175,7 @@ class AgentTaskStore:
             "contexts": contexts,
             "steps": steps,
             "pending": pending,
+            "events": self.events(task_id),
             "error": task["error"],
             "created_at": task["created_at"],
             "updated_at": task["updated_at"],
@@ -240,6 +241,20 @@ class AgentTaskStore:
 
     def delete(self, task_id: str) -> None:
         self.db.execute("DELETE FROM agent_tasks WHERE id=?", (task_id,))
+
+    def add_event(self, task_id: str, event: str, detail: str = "") -> None:
+        self.db.execute(
+            "INSERT INTO agent_task_events(task_id, at, event, detail) VALUES (?,?,?,?)",
+            (task_id, _now(), event[:60], detail[:500]),
+        )
+
+    def events(self, task_id: str) -> List[Dict[str, Any]]:
+        rows = self.db.query(
+            "SELECT at, event, detail FROM agent_task_events "
+            "WHERE task_id=? ORDER BY id",
+            (task_id,),
+        )
+        return [dict(row) for row in rows]
 
     def find_by_request_id(self, workspace_id: str, request_id: str) -> Optional[str]:
         if not request_id:
@@ -352,6 +367,10 @@ class TaskRuntime:
                     generation_question or question, planner_name, steps,
                     request_id=request_id,
                 )
+                self.store.add_event(
+                    task_id, "created",
+                    f"planner={planner_name}; steps={len(steps)}",
+                )
                 return self._advance_locked(task_id, kb)
 
     # ------------------------------------------------------------- resume
@@ -370,6 +389,7 @@ class TaskRuntime:
                 raise TaskConflict("任务在等待审批，请调用 approve")
             if task["status"] in TERMINAL_STATUSES:
                 raise TaskConflict(f"任务已结束：{task['status']}")
+            self.store.add_event(task_id, "resumed", "process restart recovery")
             return self._advance_locked(task_id, kb)
 
     def approve(self, task_id: str, kb: KnowledgeStore, approved: bool = True) -> Dict[str, Any]:
@@ -389,6 +409,7 @@ class TaskRuntime:
                     summary="已批准，继续执行", error="",
                 )
                 self.store.update_task(task_id, status="running")
+                self.store.add_event(task_id, "approved", f"{pending['tool']} @step {idx}")
                 return self._advance_locked(task_id, kb)
             self.store.update_step(
                 task_id, idx, approved=0, status="rejected",
@@ -397,6 +418,7 @@ class TaskRuntime:
             self.store.update_task(
                 task_id, status="cancelled", stopped="approval_rejected", pending_index=idx,
             )
+            self.store.add_event(task_id, "rejected", f"{pending['tool']} @step {idx}")
             return self.store.get(task_id)  # type: ignore[return-value]
 
     def retry(self, task_id: str, kb: KnowledgeStore) -> Dict[str, Any]:
@@ -414,6 +436,7 @@ class TaskRuntime:
                         summary="等待重试", error="",
                     )
             self.store.update_task(task_id, status="running", stopped="", error="")
+            self.store.add_event(task_id, "retry", "failed steps reset")
             return self._advance_locked(task_id, kb)
 
     def delete(self, task_id: str) -> Dict[str, Any]:
@@ -435,6 +458,7 @@ class TaskRuntime:
             if task["status"] in TERMINAL_STATUSES:
                 raise TaskConflict(f"任务已结束：{task['status']}")
             self.store.update_task(task_id, status="cancelled", stopped="cancelled")
+            self.store.add_event(task_id, "cancelled", "cancelled by user")
             return self.store.get(task_id)  # type: ignore[return-value]
 
     # ------------------------------------------------------------ internal
@@ -562,6 +586,9 @@ class TaskRuntime:
                     task_id, status="awaiting_approval",
                     pending_index=idx, stopped=stopped,
                 )
+                self.store.add_event(
+                    task_id, "awaiting_approval", f"{step['tool']} @step {idx}",
+                )
                 return self.store.get(task_id)  # type: ignore[return-value]
 
             if step["approved"] is False and tool.requires_approval:
@@ -610,6 +637,9 @@ class TaskRuntime:
                 task_id, status="failed", stopped=stopped or "failed",
                 error=f"{type(exc).__name__}: {exc}",
             )
+            self.store.add_event(
+                task_id, "failed", f"{type(exc).__name__}: {exc}",
+            )
             return self.store.get(task_id)  # type: ignore[return-value]
 
         fresh = self.store.get(task_id)
@@ -617,10 +647,12 @@ class TaskRuntime:
             raise TaskNotFound("任务不存在")
         if fresh["status"] in TERMINAL_STATUSES:
             return fresh
+        final_stopped = stopped if stopped in {"repeat", "fallback_search"} else "completed"
         self.store.update_task(
             task_id, status="completed",
-            stopped=stopped if stopped in {"repeat", "fallback_search"} else "completed",
+            stopped=final_stopped,
             answer=answer, contexts_json=json.dumps(contexts, ensure_ascii=False),
             pending_index=len(steps), error="",
         )
+        self.store.add_event(task_id, "completed", f"stopped={final_stopped}")
         return self.store.get(task_id)  # type: ignore[return-value]

@@ -22,6 +22,27 @@ const STATUS_STYLE: Record<string, string> = {
   failed: "bg-red-50 text-red-600",
 };
 
+const EVENT_LABEL: Record<string, string> = {
+  created: "创建",
+  awaiting_approval: "等待审批",
+  approved: "人工批准",
+  rejected: "人工拒绝",
+  cancelled: "取消",
+  retry: "重试",
+  resumed: "恢复",
+  completed: "完成",
+  failed: "失败",
+};
+
+function eventTime(seconds: number): string {
+  return new Date(seconds * 1000).toLocaleTimeString("zh-CN", {
+    hour12: false,
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
 const STEP_LABEL: Record<string, string> = {
   pending: "待执行",
   running: "执行中",
@@ -54,6 +75,7 @@ export default function TaskTrail({ task, busy, onAction }: Props) {
       ? task.pending.args.content
       : "";
   const doneCount = task.steps.filter((step) => step.status === "done").length;
+  const events = task.events ?? [];
 
   return (
     <div className="mb-2.5 rounded-xl border border-slate-200/80 bg-slate-50/60 px-3 py-2.5">
@@ -125,6 +147,34 @@ export default function TaskTrail({ task, busy, onAction }: Props) {
           </div>
         ))}
       </div>
+
+      {events.length > 0 && (
+        <details className="mt-2 rounded-lg border border-slate-100 bg-white/70 px-2.5 py-1.5">
+          <summary className="cursor-pointer text-[10px] text-ink-400">
+            执行审计 <span className="font-mono">{events.length}</span> 条
+          </summary>
+          <div className="mt-1.5 flex flex-col gap-1">
+            {events.map((event, index) => (
+              <div
+                key={`${event.at}-${index}`}
+                className="flex items-baseline gap-2 text-[10px] text-ink-500"
+              >
+                <span className="shrink-0 font-mono text-[9px] text-ink-300">
+                  {eventTime(event.at)}
+                </span>
+                <span className="shrink-0 text-ink-600">
+                  {EVENT_LABEL[event.event] ?? event.event}
+                </span>
+                {event.detail && (
+                  <span className="truncate font-mono text-[9px] text-ink-300">
+                    {event.detail}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
 
       {task.status === "awaiting_approval" && task.pending && (
         <div className="mt-2.5 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2">
