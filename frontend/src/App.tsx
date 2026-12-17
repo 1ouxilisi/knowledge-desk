@@ -1,43 +1,193 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Chat from "./components/Chat";
 import Docs from "./components/Docs";
+import Login from "./components/Login";
+import Settings from "./components/Settings";
+import WorkspacePanel from "./components/WorkspacePanel";
+import { api, type SessionUser, type Workspace } from "./lib/api";
 import { streamChat } from "./lib/sse";
 import { fetchTeam } from "./lib/team";
-import type { ChatMode, Doc, Message, Status } from "./lib/types";
+import type {
+  AgentTask,
+  ChatMode,
+  Doc,
+  Message,
+  Source,
+  Status,
+  TaskAction,
+} from "./lib/types";
 
 let sequence = 0;
 const nextId = () => `${Date.now().toString(36)}-${sequence++}`;
 
+function taskSources(task: AgentTask): Source[] {
+  return task.contexts.map((context, index) => ({
+    id: `${task.task_id}-${index}`,
+    title: typeof context.title === "string" ? context.title : "工具结果",
+    score: typeof context.score === "number" ? context.score : 0,
+    preview: typeof context.text === "string" ? context.text : "",
+  }));
+}
+
+/**
+ * The same bundle serves two very different installs: a customer deployment
+ * with accounts, and the public demo Space where there is nobody to log in as.
+ * ``demo`` is decided by the server's answer, not by a build flag, so one image
+ * covers both.
+ */
+type AuthMode = "checking" | "login" | "ready" | "demo";
+
 export default function App() {
+  const [authMode, setAuthMode] = useState<AuthMode>("checking");
+  const [user, setUser] = useState<SessionUser | null>(null);
+
   const [messages, setMessages] = useState<Message[]>([]);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [status, setStatus] = useState<Status | null>(null);
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
   const [streaming, setStreaming] = useState(false);
   const [mode, setMode] = useState<ChatMode>("fast");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const abortRef = useRef<(() => void) | null>(null);
 
+  // ------------------------------------------------------------- bootstrap
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const me = await api.me();
+        if (cancelled) return;
+        setUser(me);
+        setAuthMode("ready");
+      } catch (error) {
+        if (cancelled) return;
+        const status = (error as { status?: number }).status;
+        // 404 means the admin API is not mounted at all: this is the ephemeral
+        // demo build, which has no accounts by design.
+        setAuthMode(status === 404 ? "demo" : "login");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const refresh = useCallback(async () => {
+    if (authMode === "demo" || authMode === "checking") {
+      try {
+        const [statusRes, docsRes] = await Promise.all([
+          fetch("/api/status"),
+          fetch("/api/documents"),
+        ]);
+        setStatus(await statusRes.json());
+        const payload = await docsRes.json();
+        setDocs(payload.items ?? []);
+      } catch {
+        /* header badge stays empty until the backend is up */
+      }
+      return;
+    }
+    if (!workspaceId) return;
     try {
       const [statusRes, docsRes] = await Promise.all([
         fetch("/api/status"),
-        fetch("/api/documents"),
+        api.documents(workspaceId),
       ]);
-      setStatus(await statusRes.json());
-      const payload = await docsRes.json();
-      setDocs(payload.items ?? []);
+      // /api/status 报的是整个服务的合计；切换到某个库之后顶栏必须跟着变，
+      // 否则侧栏写「1 段」、顶栏写「20 chunks」，客户第一眼就以为数据串了。
+      const global = await statusRes.json();
+      setStatus({
+        ...global,
+        documents: docsRes.items.length,
+        chunks: docsRes.items.reduce((n, item) => n + item.chunk_count, 0),
+      });
+      setDocs(
+        docsRes.items.map((item) => ({
+          id: item.id,
+          title: item.title,
+          source: item.source,
+          chars: item.chars,
+          chunks: item.chunk_count,
+          created_at: item.created_at,
+        }))
+      );
     } catch {
-      // The header badge stays empty when the backend is not up yet.
+      /* keep the last known state rather than blanking the panel */
+    }
+  }, [authMode, workspaceId]);
+
+  const loadWorkspaces = useCallback(async () => {
+    try {
+      const payload = await api.workspaces();
+      setWorkspaces(payload.items);
+      setWorkspaceId((current) => current ?? payload.items[0]?.id ?? null);
+    } catch {
+      /* the login screen will surface a real failure */
     }
   }, []);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    if (authMode === "ready") void loadWorkspaces();
+    if (authMode === "demo") void refresh();
+  }, [authMode, loadWorkspaces, refresh]);
+
+  useEffect(() => {
+    if (authMode === "ready" && workspaceId) void refresh();
+  }, [authMode, workspaceId, refresh]);
+
+  // ------------------------------------------------------------------ chat
 
   const patch = useCallback((id: string, updater: (message: Message) => Message) => {
     setMessages((prev) => prev.map((item) => (item.id === id ? updater(item) : item)));
   }, []);
+
+  const actOnTask = useCallback(
+    async (messageId: string, taskId: string, action: TaskAction) => {
+      patch(messageId, (item) => ({ ...item, taskBusy: true, error: undefined }));
+      try {
+        const task =
+          action === "approve"
+            ? await api.approveAgentTask(taskId, true)
+            : action === "reject"
+            ? await api.approveAgentTask(taskId, false)
+            : action === "cancel"
+            ? await api.cancelAgentTask(taskId)
+            : await api.resumeAgentTask(taskId);
+        patch(messageId, (item) => {
+          let answer = task.answer;
+          if (!answer && task.status === "cancelled") {
+            answer =
+              task.stopped === "approval_rejected"
+                ? "已拒绝写入，任务已取消。"
+                : "任务已取消。";
+          }
+          return {
+            ...item,
+            task,
+            taskBusy: false,
+            content: answer || item.content,
+            retrieved: task.contexts.length,
+            sources: taskSources(task),
+            refused: task.refused,
+            elapsed: Math.max(0, Math.round((task.updated_at - task.created_at) * 1000)),
+            mode: "task",
+            error: task.status === "failed" ? task.error || "任务执行失败" : undefined,
+          };
+        });
+      } catch (error) {
+        patch(messageId, (item) => ({
+          ...item,
+          taskBusy: false,
+          error: error instanceof Error ? error.message : "任务操作失败",
+        }));
+      }
+    },
+    [patch]
+  );
 
   const send = useCallback(
     (text: string) => {
@@ -54,7 +204,8 @@ export default function App() {
           id: assistantId,
           role: "assistant",
           content: "",
-          stage: mode === "agent" || mode === "team" ? null : "retrieve",
+          stage:
+            mode === "agent" || mode === "team" || mode === "task" ? null : "retrieve",
           streaming: true,
           agent: mode === "agent",
           team: mode === "team",
@@ -62,13 +213,15 @@ export default function App() {
       ]);
       setStreaming(true);
 
+      const workspace = authMode === "ready" ? workspaceId ?? undefined : undefined;
+
       // /api/team returns JSON, not SSE: the verifier has to finish before any
       // text is released, so there is nothing to stream and nothing to abort
       // mid-answer. One request, one finished verdict.
       if (mode === "team") {
         const controller = new AbortController();
         abortRef.current = () => controller.abort();
-        fetchTeam({ message: text, history }, controller.signal)
+        fetchTeam({ message: text, history, workspace }, controller.signal)
           .then((result) => {
             patch(assistantId, (item) => ({
               ...item,
@@ -94,7 +247,39 @@ export default function App() {
         return;
       }
 
-      abortRef.current = streamChat({ message: text, history }, {
+      if (mode === "task") {
+        api
+          .createAgentTask({ message: text, history, workspace })
+          .then((task) => {
+            patch(assistantId, (item) => ({
+              ...item,
+              content: task.answer,
+              streaming: false,
+              task,
+              planner: task.planner,
+              retrieved: task.contexts.length,
+              sources: taskSources(task),
+              refused: task.refused,
+              elapsed: Math.max(
+                0,
+                Math.round((task.updated_at - task.created_at) * 1000)
+              ),
+              mode: "task",
+              error: task.status === "failed" ? task.error || "任务执行失败" : undefined,
+            }));
+          })
+          .catch((error: unknown) => {
+            patch(assistantId, (item) => ({
+              ...item,
+              streaming: false,
+              error: error instanceof Error ? error.message : "任务创建失败",
+            }));
+          })
+          .finally(() => setStreaming(false));
+        return;
+      }
+
+      abortRef.current = streamChat({ message: text, history, workspace }, {
         onStage: (stage) =>
           patch(assistantId, (item) => (item.agent ? item : { ...item, stage })),
         onPlan: (planner, steps) =>
@@ -130,7 +315,7 @@ export default function App() {
         },
       }, mode);
     },
-    [messages, patch, mode]
+    [messages, patch, mode, authMode, workspaceId]
   );
 
   const stop = useCallback(() => {
@@ -156,13 +341,39 @@ export default function App() {
     [refresh]
   );
 
-  const remove = useCallback(
+  const removeDoc = useCallback(
     async (id: string) => {
       await fetch(`/api/documents/${id}`, { method: "DELETE" });
       await refresh();
     },
     [refresh]
   );
+
+  const refreshDocs = useCallback(async () => {
+    await refresh();
+    await loadWorkspaces();
+  }, [refresh, loadWorkspaces]);
+
+  // ------------------------------------------------------------------ views
+
+  if (authMode === "checking") {
+    return (
+      <div className="flex h-full items-center justify-center">
+        <p className="font-mono text-[11px] text-ink-300">connecting…</p>
+      </div>
+    );
+  }
+
+  if (authMode === "login") {
+    return (
+      <Login
+        onSignedIn={(signed) => {
+          setUser(signed);
+          setAuthMode("ready");
+        }}
+      />
+    );
+  }
 
   return (
     <div className="flex h-full flex-col">
@@ -176,13 +387,33 @@ export default function App() {
         </button>
         <span className="text-[12px] font-semibold text-ink-900">Knowledge Desk</span>
         <span className="rounded bg-accent-50 px-1.5 py-0.5 font-mono text-[10px] text-accent-600">
-          {mode === "agent" ? "AGENT · SSE" : mode === "team" ? "TEAM · JSON" : "RAG · SSE"}
+          {mode === "agent"
+            ? "AGENT · SSE"
+            : mode === "team"
+            ? "TEAM · JSON"
+            : mode === "task"
+            ? "TASK · SQLite"
+            : "RAG · SSE"}
         </span>
-        <span className="ml-auto font-mono text-[10px] text-ink-300">
+        {authMode === "demo" && (
+          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-ink-400">
+            演示模式
+          </span>
+        )}
+        <span className="ml-auto hidden font-mono text-[10px] text-ink-300 sm:block">
           {status
-            ? `${status.documents} docs · ${status.chunks} chunks · ${status.embedding}`
+            ? `${status.documents} 篇 · ${status.chunks} 段 · ${status.embedding}`
             : "connecting…"}
         </span>
+        {authMode === "ready" && user && (
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="rounded border border-slate-200 px-2 py-0.5 text-[11px] text-ink-500 hover:bg-slate-50"
+          >
+            设置
+          </button>
+        )}
       </header>
 
       <div className="relative flex min-h-0 flex-1">
@@ -192,7 +423,18 @@ export default function App() {
             sidebarOpen ? "flex" : "hidden",
           ].join(" ")}
         >
-          <Docs docs={docs} status={status} onUpload={upload} onDelete={remove} />
+          {authMode === "demo" ? (
+            <Docs docs={docs} status={status} onUpload={upload} onDelete={removeDoc} />
+          ) : (
+            <WorkspacePanel
+              workspaces={workspaces}
+              currentId={workspaceId}
+              docs={docs}
+              isAdmin={user?.role === "admin"}
+              onSelect={setWorkspaceId}
+              onRefresh={refreshDocs}
+            />
+          )}
         </aside>
 
         <main className="min-w-0 flex-1">
@@ -204,9 +446,24 @@ export default function App() {
             onModeChange={setMode}
             onSend={send}
             onStop={stop}
+            onTaskAction={actOnTask}
+            hasDocuments={authMode === "ready" ? docs.length > 0 : undefined}
           />
         </main>
       </div>
+
+      {settingsOpen && user && (
+        <Settings
+          user={user}
+          onClose={() => setSettingsOpen(false)}
+          onSignedOut={() => {
+            setSettingsOpen(false);
+            setUser(null);
+            setAuthMode("login");
+            setMessages([]);
+          }}
+        />
+      )}
     </div>
   );
 }

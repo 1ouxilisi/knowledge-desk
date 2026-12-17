@@ -1,0 +1,205 @@
+"""Durable agent tasks: approval gate, resume, retry, and idempotent writes."""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.agent import runtime as runtime_mod
+from app.agent.planner import Step
+from app.agent.runtime import AgentTaskStore, TaskConflict, TaskRuntime
+from app.db import Database
+from app.main import app
+from app.rag.llm import MockProvider
+from app.store import KnowledgeStore
+
+
+def _runtime(tmp_path):
+    db = Database(tmp_path / "tasks.db")
+    store = AgentTaskStore(db)
+    kb = KnowledgeStore()
+    kb.add_document(
+        "测试制度",
+        "混合检索由向量与词法两路打分相加。重排只对候选集做二次排序。",
+    )
+    return db, store, kb, TaskRuntime(store, MockProvider())
+
+
+def test_task_completes_and_persists_answer(tmp_path) -> None:
+    db, store, kb, runtime = _runtime(tmp_path)
+    task = runtime.create(kb, "知识库里有多少个片段")
+
+    assert task["status"] == "completed"
+    assert task["stopped"] == "completed"
+    assert task["steps"][0]["tool"] == "doc_stats"
+    assert task["steps"][0]["status"] == "done"
+    assert "片段" in task["answer"]
+
+    # A second read is from SQLite, not from the in-flight object.
+    reloaded = store.get(task["task_id"])
+    assert reloaded is not None and reloaded["status"] == "completed"
+    assert db.query_one("SELECT COUNT(*) AS n FROM agent_tasks")["n"] == 1
+
+
+def test_write_tool_pauses_for_approval_then_resumes_once(tmp_path) -> None:
+    db, store, kb, runtime = _runtime(tmp_path)
+    task = runtime.create(kb, "记一条笔记：保留证据优先")
+
+    assert task["status"] == "awaiting_approval"
+    assert task["pending"] is not None
+    assert task["pending"]["tool"] == "save_note"
+    assert store.list_notes("") == []
+    assert db.query_one("SELECT COUNT(*) AS n FROM agent_notes")["n"] == 0
+
+    done = runtime.approve(task["task_id"], kb, approved=True)
+    assert done["status"] == "completed"
+    assert done["steps"][0]["attempts"] == 1
+    assert "已保存笔记" in done["answer"]
+
+    notes = store.list_notes("")
+    assert len(notes) == 1
+    assert notes[0]["content"] == "保留证据优先"
+
+    with pytest.raises(TaskConflict):
+        runtime.approve(task["task_id"], kb, approved=True)
+
+
+def test_rejection_cancels_without_writing(tmp_path) -> None:
+    _db, store, kb, runtime = _runtime(tmp_path)
+    task = runtime.create(kb, "记一条笔记：这条不应该被保存")
+    cancelled = runtime.approve(task["task_id"], kb, approved=False)
+
+    assert cancelled["status"] == "cancelled"
+    assert cancelled["stopped"] == "approval_rejected"
+    assert cancelled["steps"][0]["status"] == "rejected"
+    assert store.list_notes("") == []
+
+
+def test_resume_does_not_rerun_completed_step(tmp_path, monkeypatch) -> None:
+    db, store, kb, runtime = _runtime(tmp_path)
+    monkeypatch.setattr(
+        runtime_mod, "plan",
+        lambda *_: (
+            [
+                Step(tool="calc", args={"expression": "1+1"}, why="先算"),
+                Step(tool="save_note", args={"content": "结论是 2"}, why="再记"),
+            ],
+            "rule",
+        ),
+    )
+    calls: list[str] = []
+    original_run_tool = runtime_mod.run_tool
+
+    def counted_run(tools, name, args):
+        calls.append(name)
+        return original_run_tool(tools, name, args)
+
+    monkeypatch.setattr(runtime_mod, "run_tool", counted_run)
+
+    task = runtime.create(kb, "先算 1+1 再记下来")
+    assert task["status"] == "awaiting_approval"
+    assert calls == ["calc"]
+    assert task["steps"][0]["status"] == "done"
+    assert task["steps"][0]["attempts"] == 1
+
+    # New store/runtime objects simulate a process restart between sessions.
+    restarted_store = AgentTaskStore(db)
+    restarted = TaskRuntime(restarted_store, MockProvider())
+    done = restarted.approve(task["task_id"], kb, approved=True)
+    assert done["status"] == "completed"
+    assert calls == ["calc", "save_note"], "已完成的 calc 不能在恢复时重跑"
+    assert done["steps"][0]["attempts"] == 1
+    assert len(restarted_store.list_notes("")) == 1
+
+
+def test_transient_error_retries_read_tool_once(tmp_path, monkeypatch) -> None:
+    _db, _store, kb, runtime = _runtime(tmp_path)
+    original_run_tool = runtime_mod.run_tool
+    attempts = {"n": 0}
+
+    def flaky(tools, name, args):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise RuntimeError("temporary upstream hiccup")
+        return original_run_tool(tools, name, args)
+
+    monkeypatch.setattr(runtime_mod, "run_tool", flaky)
+
+    task = runtime.create(kb, "知识库里有多少个片段")
+    assert task["status"] == "completed"
+    assert task["steps"][0]["attempts"] == 2
+    assert task["steps"][0]["status"] == "done"
+    assert "片段" in task["answer"]
+
+
+def test_note_write_is_idempotent(tmp_path) -> None:
+    db, store, _kb, _task_runtime = _runtime(tmp_path)
+    first = store.save_note("task-1", "ws", "同一条笔记")
+    second = store.save_note("task-1", "ws", "同一条笔记")
+    assert first == second
+    assert db.query_one("SELECT COUNT(*) AS n FROM agent_notes")["n"] == 1
+
+
+def test_task_api_approval_and_cancel_flow() -> None:
+    client = TestClient(app)
+    message = f"记一条笔记：API 审批测试 {time.time_ns()}"
+
+    created = client.post("/api/agent/tasks", json={"message": message})
+    assert created.status_code == 200, created.text
+    task = created.json()
+    assert task["status"] == "awaiting_approval"
+    assert task["pending"]["tool"] == "save_note"
+
+    fetched = client.get(f"/api/agent/tasks/{task['task_id']}")
+    assert fetched.status_code == 200
+    assert fetched.json()["status"] == "awaiting_approval"
+
+    approved = client.post(
+        f"/api/agent/tasks/{task['task_id']}/approve", json={"approved": True}
+    )
+    assert approved.status_code == 200
+    assert approved.json()["status"] == "completed"
+
+    notes = client.get("/api/agent/notes").json()["items"]
+    assert any(item["content"] == message.split("：", 1)[1] for item in notes)
+
+    again = client.post(
+        f"/api/agent/tasks/{task['task_id']}/approve", json={"approved": True}
+    )
+    assert again.status_code == 409
+
+    second = client.post("/api/agent/tasks", json={"message": f"{message}-拒绝"}).json()
+    rejected = client.post(
+        f"/api/agent/tasks/{second['task_id']}/approve", json={"approved": False}
+    )
+    assert rejected.status_code == 200
+    assert rejected.json()["status"] == "cancelled"
+
+    assert client.post("/api/agent/tasks/not-a-task/approve", json={}).status_code == 404
+    assert client.get("/api/agent/tasks/not-a-task").status_code == 404
+    assert client.post(f"/api/agent/tasks/{task['task_id']}/cancel").status_code == 409
+
+def test_resume_running_task_recovers_after_crash(tmp_path) -> None:
+    db, store, kb, runtime = _runtime(tmp_path)
+    task = runtime.create(kb, "记一条笔记：崩溃恢复后只写一次")
+    task_id = task["task_id"]
+    assert task["status"] == "awaiting_approval"
+    # Simulate a crash while the approved write tool was running.
+    db.execute(
+        "UPDATE agent_tasks SET status='running' WHERE id=?", (task_id,)
+    )
+    db.execute(
+        "UPDATE agent_steps SET status='running', approved=1, attempts=1 "
+        "WHERE task_id=?", (task_id,)
+    )
+
+    restarted = TaskRuntime(AgentTaskStore(db), MockProvider())
+    done = restarted.resume(task_id, kb)
+
+    assert done["status"] == "completed"
+    assert len(store.list_notes("")) == 1
+    assert store.list_notes("")[0]["content"] == "崩溃恢复后只写一次"
+    with pytest.raises(TaskConflict):
+        restarted.resume(task_id, kb)

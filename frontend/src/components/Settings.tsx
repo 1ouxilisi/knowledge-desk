@@ -1,0 +1,297 @@
+import { useEffect, useState } from "react";
+import { api, type AuditEntry, type Member, type SessionUser } from "../lib/api";
+
+type Props = {
+  user: SessionUser;
+  onClose: () => void;
+  onSignedOut: () => void;
+};
+
+const ACTION_LABEL: Record<string, string> = {
+  "auth.login": "登录",
+  "auth.login_failed": "登录失败",
+  "auth.logout": "退出",
+  "document.upload": "上传文档",
+  "document.delete": "删除文档",
+  "workspace.create": "新建知识库",
+  "workspace.update": "修改知识库",
+  "workspace.delete": "删除知识库",
+  "user.create": "新建成员",
+  "user.delete": "删除成员",
+  "user.password_reset": "重置密码",
+  "user.password_change": "修改密码",
+  "backup.export": "导出备份",
+};
+
+const TABS = ["成员", "审计", "备份"] as const;
+
+export default function Settings({ user, onClose, onSignedOut }: Props) {
+  const [tab, setTab] = useState<(typeof TABS)[number]>("成员");
+  const [members, setMembers] = useState<Member[]>([]);
+  const [audit, setAudit] = useState<AuditEntry[]>([]);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [role, setRole] = useState("member");
+  const [ownPassword, setOwnPassword] = useState("");
+  const [note, setNote] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+
+  const isAdmin = user.role === "admin";
+
+  async function load() {
+    try {
+      if (isAdmin) {
+        const [m, a] = await Promise.all([api.members(), api.audit(150)]);
+        setMembers(m.items);
+        setAudit(a.items);
+      }
+    } catch (error) {
+      setNote({ kind: "err", text: (error as Error).message });
+    }
+  }
+
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function addMember() {
+    if (!email.trim() || password.length < 8) {
+      setNote({ kind: "err", text: "邮箱必填，密码至少 8 位" });
+      return;
+    }
+    try {
+      await api.addMember(email.trim(), password, role);
+      setEmail("");
+      setPassword("");
+      setNote({ kind: "ok", text: "成员已创建" });
+      await load();
+    } catch (error) {
+      setNote({ kind: "err", text: (error as Error).message });
+    }
+  }
+
+  async function removeMember(id: string) {
+    if (!window.confirm("删除该成员？其会话会立即失效。")) return;
+    try {
+      await api.removeMember(id);
+      await load();
+    } catch (error) {
+      setNote({ kind: "err", text: (error as Error).message });
+    }
+  }
+
+  async function changeOwn() {
+    if (ownPassword.length < 8) {
+      setNote({ kind: "err", text: "新密码至少 8 位" });
+      return;
+    }
+    try {
+      await api.changeOwnPassword(ownPassword);
+      setOwnPassword("");
+      setNote({ kind: "ok", text: "密码已修改，其他设备上的登录已失效" });
+    } catch (error) {
+      setNote({ kind: "err", text: (error as Error).message });
+    }
+  }
+
+  async function signOut() {
+    try {
+      await api.logout();
+    } finally {
+      onSignedOut();
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/30 px-4">
+      <div className="flex max-h-[86vh] w-full max-w-2xl flex-col rounded-lg border border-slate-200 bg-white shadow-xl">
+        <header className="flex shrink-0 items-center gap-3 border-b border-slate-200 px-5 py-3">
+          <h2 className="text-[13px] font-semibold text-ink-900">设置</h2>
+          <span className="font-mono text-[10px] text-ink-300">{user.email}</span>
+          <button
+            type="button"
+            onClick={onClose}
+            className="ml-auto text-[11px] text-ink-400 hover:text-ink-700"
+          >
+            关闭
+          </button>
+        </header>
+
+        <div className="flex shrink-0 gap-1 border-b border-slate-200 px-5 pt-2">
+          {TABS.map((item) => (
+            <button
+              key={item}
+              type="button"
+              onClick={() => setTab(item)}
+              className={[
+                "rounded-t px-3 py-1.5 text-[11px]",
+                tab === item
+                  ? "border-b-2 border-ink-900 font-medium text-ink-900"
+                  : "text-ink-400 hover:text-ink-700",
+              ].join(" ")}
+            >
+              {item}
+            </button>
+          ))}
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+          {note && (
+            <p
+              className={[
+                "mb-3 rounded px-3 py-2 text-[11px]",
+                note.kind === "ok"
+                  ? "bg-emerald-50 text-emerald-700"
+                  : "bg-red-50 text-red-600",
+              ].join(" ")}
+            >
+              {note.text}
+            </p>
+          )}
+
+          {tab === "成员" && (
+            <div className="space-y-4">
+              <section>
+                <h3 className="text-[11px] font-medium text-ink-600">我的密码</h3>
+                <div className="mt-2 flex gap-2">
+                  <input
+                    type="password"
+                    value={ownPassword}
+                    onChange={(event) => setOwnPassword(event.target.value)}
+                    placeholder="新密码（至少 8 位）"
+                    className="min-w-0 flex-1 rounded border border-slate-200 px-2 py-1.5 text-[12px] outline-none focus:border-accent-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={changeOwn}
+                    className="rounded bg-ink-900 px-3 py-1.5 text-[11px] text-white"
+                  >
+                    修改
+                  </button>
+                </div>
+              </section>
+
+              {isAdmin && (
+                <>
+                  <section>
+                    <h3 className="text-[11px] font-medium text-ink-600">新增成员</h3>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <input
+                        value={email}
+                        onChange={(event) => setEmail(event.target.value)}
+                        placeholder="邮箱"
+                        className="min-w-[160px] flex-1 rounded border border-slate-200 px-2 py-1.5 text-[12px] outline-none focus:border-accent-400"
+                      />
+                      <input
+                        type="password"
+                        value={password}
+                        onChange={(event) => setPassword(event.target.value)}
+                        placeholder="初始密码"
+                        className="min-w-[120px] flex-1 rounded border border-slate-200 px-2 py-1.5 text-[12px] outline-none focus:border-accent-400"
+                      />
+                      <select
+                        value={role}
+                        onChange={(event) => setRole(event.target.value)}
+                        className="rounded border border-slate-200 px-2 py-1.5 text-[12px]"
+                      >
+                        <option value="member">成员</option>
+                        <option value="admin">管理员</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={addMember}
+                        className="rounded bg-ink-900 px-3 py-1.5 text-[11px] text-white"
+                      >
+                        添加
+                      </button>
+                    </div>
+                  </section>
+
+                  <section>
+                    <h3 className="text-[11px] font-medium text-ink-600">成员列表</h3>
+                    <ul className="mt-2 divide-y divide-slate-100">
+                      {members.map((member) => (
+                        <li key={member.id} className="flex items-center gap-2 py-2">
+                          <span className="min-w-0 flex-1 truncate text-[12px] text-ink-700">
+                            {member.email}
+                          </span>
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-ink-500">
+                            {member.role === "admin" ? "管理员" : "成员"}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void removeMember(member.id)}
+                            className="text-[10px] text-ink-300 hover:text-red-500"
+                          >
+                            删除
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                </>
+              )}
+
+              <button
+                type="button"
+                onClick={() => void signOut()}
+                className="w-full rounded border border-slate-200 py-2 text-[11px] text-ink-500 hover:bg-slate-50"
+              >
+                退出登录
+              </button>
+            </div>
+          )}
+
+          {tab === "审计" && (
+            <div>
+              {!isAdmin && <p className="text-[11px] text-ink-400">仅管理员可查看审计日志。</p>}
+              {isAdmin && (
+                <ul className="space-y-1">
+                  {audit.map((entry, index) => (
+                    <li key={`${entry.at}-${index}`} className="flex gap-2 text-[11px]">
+                      <span className="shrink-0 font-mono text-[10px] text-ink-300">
+                        {new Date(entry.at * 1000).toLocaleString("zh-CN", {
+                          month: "2-digit",
+                          day: "2-digit",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </span>
+                      <span className="shrink-0 text-ink-600">
+                        {ACTION_LABEL[entry.action] ?? entry.action}
+                      </span>
+                      <span className="min-w-0 truncate text-ink-400">{entry.target}</span>
+                    </li>
+                  ))}
+                  {audit.length === 0 && <p className="text-[11px] text-ink-300">暂无记录。</p>}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {tab === "备份" && (
+            <div className="space-y-3">
+              <p className="text-[11px] leading-relaxed text-ink-500">
+                备份是一个 zip：里面是完整的 SQLite 数据库和一份清单。恢复时停止服务，把
+                <code className="mx-1 rounded bg-slate-100 px-1 font-mono text-[10px]">
+                  knowledge_desk.db
+                </code>
+                放回数据目录覆盖原文件，再启动即可。
+              </p>
+              {isAdmin ? (
+                <a
+                  href="/api/admin/backup"
+                  className="inline-block rounded bg-ink-900 px-4 py-2 text-[12px] text-white"
+                >
+                  下载当前备份
+                </a>
+              ) : (
+                <p className="text-[11px] text-ink-400">仅管理员可导出备份。</p>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

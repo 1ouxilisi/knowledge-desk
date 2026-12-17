@@ -1,0 +1,397 @@
+"""Admin API: login, workspaces, documents, members, usage, backup.
+
+Every route here is mounted under ``/api/admin`` and requires a session cookie
+(or a bearer token) except ``/api/admin/login``. The public chat routes stay
+where they were; this module only decides who may change what.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import time
+import zipfile
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Cookie, Depends, File, Header, HTTPException, Request, Response, UploadFile
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from . import auth as auth_mod
+from .db import Database
+from .ingest import UnsupportedFile, parse_upload
+from .persistent import StoreRegistry
+from .workspaces import (
+    Workspace,
+    create_workspace,
+    delete_workspace,
+    get_workspace,
+    list_workspaces,
+    rename_workspace,
+    workspace_stats,
+)
+
+router = APIRouter(prefix="/api/admin", tags=["admin"])
+
+COOKIE_NAME = "kd_session"
+
+
+# ------------------------------------------------------------------ wiring
+
+class AdminState:
+    """Everything the admin routes need, injected once at startup."""
+
+    def __init__(self, db: Database, registry: StoreRegistry, max_upload_mb: int):
+        self.db = db
+        self.registry = registry
+        self.max_upload_mb = max_upload_mb
+
+
+_state: Optional[AdminState] = None
+
+
+def install(db: Database, registry: StoreRegistry, max_upload_mb: int) -> None:
+    global _state
+    _state = AdminState(db, registry, max_upload_mb)
+
+
+def state() -> AdminState:
+    if _state is None:
+        raise HTTPException(500, "admin api not initialised")
+    return _state
+
+
+# ------------------------------------------------------------------- auth
+
+def current_user(
+    kd_session: Optional[str] = Cookie(default=None, alias=COOKIE_NAME),
+    authorization: Optional[str] = Header(default=None),
+) -> auth_mod.User:
+    st = state()
+    token = kd_session or ""
+    if authorization and authorization.lower().startswith("bearer "):
+        token = authorization[7:].strip()
+    user = auth_mod.resolve_session(st.db, token)
+    if user is None:
+        raise HTTPException(401, "未登录或登录已过期")
+    return user
+
+
+def require_admin(user: auth_mod.User = Depends(current_user)) -> auth_mod.User:
+    if not user.is_admin:
+        raise HTTPException(403, "需要管理员权限")
+    return user
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=200)
+    password: str = Field(min_length=1, max_length=200)
+
+
+@router.post("/login")
+def login(req: LoginRequest, response: Response) -> Dict[str, Any]:
+    st = state()
+    user = auth_mod.authenticate(st.db, req.email, req.password)
+    if user is None:
+        st.db.audit(None, "auth.login_failed", req.email)
+        raise HTTPException(401, "邮箱或密码不正确")
+    token = auth_mod.create_session(st.db, user.id)
+    response.set_cookie(
+        COOKIE_NAME,
+        token,
+        httponly=True,
+        samesite="lax",
+        max_age=auth_mod.SESSION_TTL_SECONDS,
+        path="/",
+    )
+    st.db.audit(user.id, "auth.login", user.email)
+    return {"id": user.id, "email": user.email, "role": user.role, "token": token}
+
+
+@router.post("/logout")
+def logout(
+    response: Response,
+    kd_session: Optional[str] = Cookie(default=None, alias=COOKIE_NAME),
+    user: auth_mod.User = Depends(current_user),
+) -> Dict[str, Any]:
+    st = state()
+    if kd_session:
+        auth_mod.destroy_session(st.db, kd_session)
+    response.delete_cookie(COOKIE_NAME, path="/")
+    st.db.audit(user.id, "auth.logout", user.email)
+    return {"ok": True}
+
+
+@router.get("/me")
+def me(user: auth_mod.User = Depends(current_user)) -> Dict[str, Any]:
+    return {"id": user.id, "email": user.email, "role": user.role}
+
+
+# ------------------------------------------------------------- workspaces
+
+class WorkspaceCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=500)
+
+
+class WorkspaceUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    description: Optional[str] = Field(default=None, max_length=500)
+
+
+@router.get("/workspaces")
+def get_workspaces(user: auth_mod.User = Depends(current_user)) -> Dict[str, Any]:
+    st = state()
+    items = []
+    for ws in list_workspaces(st.db):
+        stats = workspace_stats(st.db, ws.id)
+        items.append(
+            {
+                "id": ws.id,
+                "name": ws.name,
+                "description": ws.description,
+                "created_at": ws.created_at,
+                **stats,
+            }
+        )
+    return {"items": items}
+
+
+@router.post("/workspaces")
+def post_workspace(
+    req: WorkspaceCreate, user: auth_mod.User = Depends(require_admin)
+) -> Dict[str, Any]:
+    st = state()
+    try:
+        ws = create_workspace(st.db, req.name, req.description)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    st.db.audit(user.id, "workspace.create", ws.id, ws.name)
+    return {"id": ws.id, "name": ws.name, "description": ws.description}
+
+
+@router.patch("/workspaces/{ws_id}")
+def patch_workspace(
+    ws_id: str, req: WorkspaceUpdate, user: auth_mod.User = Depends(require_admin)
+) -> Dict[str, Any]:
+    st = state()
+    if not rename_workspace(st.db, ws_id, req.name, req.description):
+        raise HTTPException(404, "知识库不存在")
+    st.db.audit(user.id, "workspace.update", ws_id, req.name)
+    return {"ok": True}
+
+
+@router.delete("/workspaces/{ws_id}")
+def remove_workspace(ws_id: str, user: auth_mod.User = Depends(require_admin)) -> Dict[str, Any]:
+    st = state()
+    if not delete_workspace(st.db, ws_id):
+        raise HTTPException(404, "知识库不存在")
+    st.registry.invalidate(ws_id)
+    st.db.audit(user.id, "workspace.delete", ws_id)
+    return {"deleted": ws_id}
+
+
+# -------------------------------------------------------------- documents
+
+@router.get("/workspaces/{ws_id}/documents")
+def list_docs(ws_id: str, user: auth_mod.User = Depends(current_user)) -> Dict[str, Any]:
+    st = state()
+    rows = st.db.query(
+        "SELECT id, title, source, chars, chunk_count, created_at FROM documents "
+        "WHERE workspace_id=? ORDER BY created_at DESC",
+        (ws_id,),
+    )
+    return {"items": [dict(r) for r in rows]}
+
+
+@router.post("/workspaces/{ws_id}/documents")
+async def upload_doc(
+    ws_id: str,
+    file: UploadFile = File(...),
+    user: auth_mod.User = Depends(require_admin),
+) -> Dict[str, Any]:
+    st = state()
+    if get_workspace(st.db, ws_id) is None:
+        raise HTTPException(404, "知识库不存在")
+
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(400, "文件为空")
+    if len(raw) > st.max_upload_mb * 1024 * 1024:
+        raise HTTPException(413, f"文件超过 {st.max_upload_mb} MB")
+
+    try:
+        text = parse_upload(file.filename or "", raw)
+    except UnsupportedFile as exc:
+        raise HTTPException(415, str(exc)) from exc
+    if len(text.strip()) < 20:
+        raise HTTPException(422, "文档有效文字太少，无法建索引")
+
+    store = st.registry.get(ws_id)
+    title = Path(file.filename or "upload").stem
+    # 同名覆盖：客户改了制度重新上传，库里不该留两篇同名的，
+    # 否则问问题时可能命中改之前的旧条款。文档 §12 承诺的就是覆盖。
+    for old in [d for d in store.list_documents() if d.title == title]:
+        store.remove_document(old.id)
+        st.db.audit(user.id, "document.replace", f"{ws_id}/{old.id}", old.title)
+    doc = store.add_document(title, text, source=file.filename or "upload")
+    st.db.audit(user.id, "document.upload", f"{ws_id}/{doc.id}", file.filename or "")
+    return {"id": doc.id, "title": doc.title, "chars": doc.chars, "chunks": doc.chunk_count}
+
+
+@router.delete("/documents/{doc_id}")
+def delete_doc(
+    doc_id: str, user: auth_mod.User = Depends(require_admin)
+) -> Dict[str, Any]:
+    st = state()
+    row = st.db.query_one("SELECT workspace_id FROM documents WHERE id=?", (doc_id,))
+    if row is None:
+        raise HTTPException(404, "文档不存在")
+    store = st.registry.get(row["workspace_id"])
+    if not store.remove_document(doc_id):
+        raise HTTPException(404, "文档不存在")
+    st.db.audit(user.id, "document.delete", doc_id)
+    return {"deleted": doc_id}
+
+
+# ---------------------------------------------------------------- members
+
+class UserCreate(BaseModel):
+    email: str = Field(min_length=3, max_length=200)
+    password: str = Field(min_length=8, max_length=200)
+    role: str = Field(default="member", pattern="^(admin|member)$")
+
+
+class PasswordReset(BaseModel):
+    password: str = Field(min_length=8, max_length=200)
+
+
+@router.get("/users")
+def get_users(user: auth_mod.User = Depends(require_admin)) -> Dict[str, Any]:
+    st = state()
+    return {
+        "items": [
+            {"id": u.id, "email": u.email, "role": u.role, "created_at": u.created_at}
+            for u in auth_mod.list_users(st.db)
+        ]
+    }
+
+
+@router.post("/users")
+def post_user(req: UserCreate, user: auth_mod.User = Depends(require_admin)) -> Dict[str, Any]:
+    st = state()
+    if auth_mod.find_user_by_email(st.db, req.email):
+        raise HTTPException(409, "该邮箱已存在")
+    try:
+        created = auth_mod.create_user(st.db, req.email, req.password, req.role)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    st.db.audit(user.id, "user.create", created.id, created.email)
+    return {"id": created.id, "email": created.email, "role": created.role}
+
+
+@router.delete("/users/{user_id}")
+def remove_user(user_id: str, user: auth_mod.User = Depends(require_admin)) -> Dict[str, Any]:
+    st = state()
+    try:
+        ok = auth_mod.delete_user(st.db, user_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not ok:
+        raise HTTPException(404, "用户不存在")
+    return {"deleted": user_id}
+
+
+@router.post("/users/{user_id}/password")
+def reset_password(
+    user_id: str, req: PasswordReset, user: auth_mod.User = Depends(require_admin)
+) -> Dict[str, Any]:
+    st = state()
+    try:
+        auth_mod.set_password(st.db, user_id, req.password)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    st.db.audit(user.id, "user.password_reset", user_id)
+    return {"ok": True}
+
+
+@router.post("/me/password")
+def change_own_password(
+    req: PasswordReset, user: auth_mod.User = Depends(current_user)
+) -> Dict[str, Any]:
+    st = state()
+    try:
+        auth_mod.set_password(st.db, user.id, req.password)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    st.db.audit(user.id, "user.password_change", user.id)
+    return {"ok": True}
+
+
+# -------------------------------------------------------------- telemetry
+
+@router.get("/overview")
+def overview(user: auth_mod.User = Depends(current_user)) -> Dict[str, Any]:
+    st = state()
+    docs = st.db.query_one(
+        "SELECT COUNT(*) AS docs, COALESCE(SUM(chars),0) AS chars FROM documents"
+    )
+    chunks = st.db.query_one("SELECT COUNT(*) AS n FROM chunks")
+    ws = st.db.query_one("SELECT COUNT(*) AS n FROM workspaces")
+    users = st.db.query_one("SELECT COUNT(*) AS n FROM users")
+    recent = st.db.query(
+        "SELECT at, action, target, detail FROM audit_log ORDER BY at DESC LIMIT 12"
+    )
+    return {
+        "workspaces": ws["n"] if ws else 0,
+        "documents": docs["docs"] if docs else 0,
+        "characters": docs["chars"] if docs else 0,
+        "chunks": chunks["n"] if chunks else 0,
+        "users": users["n"] if users else 0,
+        "recent": [dict(r) for r in recent],
+    }
+
+
+@router.get("/audit")
+def audit_log(
+    limit: int = 100, user: auth_mod.User = Depends(require_admin)
+) -> Dict[str, Any]:
+    st = state()
+    limit = max(1, min(limit, 500))
+    rows = st.db.query(
+        "SELECT at, user_id, action, target, detail FROM audit_log ORDER BY at DESC LIMIT ?",
+        (limit,),
+    )
+    return {"items": [dict(r) for r in rows]}
+
+
+# ----------------------------------------------------------------- backup
+
+@router.get("/backup")
+def backup(user: auth_mod.User = Depends(require_admin)) -> StreamingResponse:
+    """One zip: the SQLite file plus a manifest. Restore is unzip + restart."""
+    st = state()
+    tmp = Path(st.db.path).parent / f".backup-{int(time.time())}.db"
+    st.db.backup_to(tmp)
+    manifest = {
+        "product": "Knowledge Desk",
+        "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "schema_version": 1,
+        "documents": st.db.query_one("SELECT COUNT(*) AS n FROM documents")["n"],
+        "chunks": st.db.query_one("SELECT COUNT(*) AS n FROM chunks")["n"],
+        "workspaces": st.db.query_one("SELECT COUNT(*) AS n FROM workspaces")["n"],
+    }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.write(tmp, "knowledge_desk.db")
+        zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+    tmp.unlink(missing_ok=True)
+    buffer.seek(0)
+    st.db.audit(user.id, "backup.export", "", "")
+    stamp = time.strftime("%Y%m%d-%H%M")
+    return StreamingResponse(
+        buffer,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="knowledge-desk-{stamp}.zip"'},
+    )

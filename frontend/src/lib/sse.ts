@@ -26,7 +26,7 @@ type SseFrame = { event: string; data: unknown };
  * events, and a trailing partial frame left by a dropped connection.
  */
 export function streamChat(
-  body: { message: string; history: { role: string; content: string }[] },
+  body: { message: string; history: { role: string; content: string }[]; workspace?: string },
   handlers: ChatHandlers,
   mode: ChatMode = "fast"
 ): () => void {

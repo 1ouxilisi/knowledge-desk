@@ -1,0 +1,59 @@
+# Knowledge Desk —— 单机部署
+#
+#   cp .env.example .env      # 改两个值：端口、管理员邮箱
+#   docker compose up -d
+#   docker compose logs -f    # 首次启动会打印管理员初始密码
+#
+# 数据在命名卷 kd-data 里。升级镜像不会动它；删卷才会清空。
+
+services:
+  knowledge-desk:
+    build: .
+    image: knowledge-desk:2.0
+    container_name: knowledge-desk
+    restart: unless-stopped
+    ports:
+      - "${KD_PORT:-8100}:8100"
+    environment:
+      # 数据落盘位置，容器内固定，不要改
+      RAG_DB_PATH: /data/knowledge_desk.db
+      # 首次启动创建的管理员，只在这一个空库上生效
+      RAG_ADMIN_EMAIL: ${KD_ADMIN_EMAIL:-admin@localhost}
+      # 留空则随机生成并打印在日志里；设置了就按设置的来（至少 8 位）
+      RAG_ADMIN_PASSWORD: ${KD_ADMIN_PASSWORD:-}
+      # 嵌入模型由 docker-entrypoint.sh 判定：镜像里有离线模型就用它，
+      # 否则回落到模型名并从缓存加载。客户不需要为这件事配置任何东西。
+      RAG_EMBEDDING_CACHE: /opt/hf
+      # 镜像默认不联网校验模型（HF_HUB_OFFLINE=1）。要从网上拉别的模型时改成 0
+      HF_HUB_OFFLINE: ${KD_HF_ONLINE:-1}
+      # 可选：接任意 OpenAI 兼容大模型；不配就用离线抽取式回答
+      RAG_API_KEY: ${KD_LLM_KEY:-}
+      RAG_BASE_URL: ${KD_LLM_BASE:-https://api.openai.com/v1}
+      RAG_MODEL: ${KD_LLM_MODEL:-gpt-4o-mini}
+      # 拒答守卫（交叉编码器）。默认开：关掉实测会"答偏"——问题问权重多少，
+      # 它会引用一段讲"为什么要混合检索"的材料硬答。代价是每问多 0.5–1 秒、
+      # 内存多约 500 MB、冷启动约 2 分钟。机器吃不消时再显式设 KD_GUARD=0。
+      RAG_CROSS_RERANK: ${KD_GUARD:-1}
+      # 单文件上传上限（MB）
+      RAG_MAX_UPLOAD_MB: ${KD_MAX_UPLOAD_MB:-5}
+      # 首次启动是否灌内置示例语料。产品交付保持 0（空库）
+      RAG_SEED_DEMO: ${KD_SEED_DEMO:-0}
+      # 每 IP 每分钟请求上限
+      RAG_RATE_LIMIT: ${KD_RATE_LIMIT:-30}
+      # 会话有效期（秒），默认 7 天
+      RAG_SESSION_TTL: ${KD_SESSION_TTL:-604800}
+    volumes:
+      - kd-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8100/api/health',timeout=3)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+
+volumes:
+  kd-data:

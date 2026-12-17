@@ -1,0 +1,139 @@
+/** One place for every admin call, so error handling cannot drift per screen. */
+
+import type { AgentTask } from "./types";
+
+export type SessionUser = { id: string; email: string; role: "admin" | "member" };
+
+export type Workspace = {
+  id: string;
+  name: string;
+  description: string;
+  created_at: number;
+  documents: number;
+  chunks: number;
+  characters: number;
+};
+
+export type Member = { id: string; email: string; role: string; created_at: number };
+
+export type AuditEntry = { at: number; user_id?: string; action: string; target: string; detail: string };
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, {
+    credentials: "same-origin",
+    ...init,
+    headers: {
+      ...(init?.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
+      ...(init?.headers ?? {}),
+    },
+  });
+  if (!response.ok) {
+    let detail = `HTTP ${response.status}`;
+    try {
+      const payload = await response.json();
+      detail = payload.detail || detail;
+    } catch {
+      /* a non-JSON error body is still an error */
+    }
+    throw new ApiError(detail, response.status);
+  }
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
+export const api = {
+  me: () => request<SessionUser>("/api/admin/me"),
+  login: (email: string, password: string) =>
+    request<SessionUser & { token: string }>("/api/admin/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    }),
+  logout: () => request<{ ok: boolean }>("/api/admin/logout", { method: "POST" }),
+
+  workspaces: () => request<{ items: Workspace[] }>("/api/admin/workspaces"),
+  createWorkspace: (name: string, description = "") =>
+    request<Workspace>("/api/admin/workspaces", {
+      method: "POST",
+      body: JSON.stringify({ name, description }),
+    }),
+  renameWorkspace: (id: string, name: string, description?: string) =>
+    request<{ ok: boolean }>(`/api/admin/workspaces/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name, description }),
+    }),
+  deleteWorkspace: (id: string) =>
+    request<{ deleted: string }>(`/api/admin/workspaces/${id}`, { method: "DELETE" }),
+
+  documents: (wsId: string) =>
+    request<{ items: Array<{ id: string; title: string; source: string; chars: number; chunk_count: number; created_at: number }> }>(
+      `/api/admin/workspaces/${wsId}/documents`
+    ),
+  upload: (wsId: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<{ id: string; title: string; chars: number; chunks: number }>(
+      `/api/admin/workspaces/${wsId}/documents`,
+      { method: "POST", body: form }
+    );
+  },
+  deleteDocument: (docId: string) =>
+    request<{ deleted: string }>(`/api/admin/documents/${docId}`, { method: "DELETE" }),
+
+  members: () => request<{ items: Member[] }>("/api/admin/users"),
+  addMember: (email: string, password: string, role: string) =>
+    request<Member>("/api/admin/users", {
+      method: "POST",
+      body: JSON.stringify({ email, password, role }),
+    }),
+  removeMember: (id: string) =>
+    request<{ deleted: string }>(`/api/admin/users/${id}`, { method: "DELETE" }),
+  resetPassword: (id: string, password: string) =>
+    request<{ ok: boolean }>(`/api/admin/users/${id}/password`, {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    }),
+  changeOwnPassword: (password: string) =>
+    request<{ ok: boolean }>("/api/admin/me/password", {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    }),
+
+  overview: () =>
+    request<{
+      workspaces: number;
+      documents: number;
+      characters: number;
+      chunks: number;
+      users: number;
+      recent: AuditEntry[];
+    }>("/api/admin/overview"),
+  audit: (limit = 100) => request<{ items: AuditEntry[] }>(`/api/admin/audit?limit=${limit}`),
+
+  // Durable agent tasks (Agent 3.0)
+  createAgentTask: (payload: {
+    message: string;
+    history?: Array<{ role: string; content: string }>;
+    workspace?: string;
+  }) =>
+    request<AgentTask>("/api/agent/tasks", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  approveAgentTask: (taskId: string, approved: boolean) =>
+    request<AgentTask>(`/api/agent/tasks/${taskId}/approve`, {
+      method: "POST",
+      body: JSON.stringify({ approved }),
+    }),
+  resumeAgentTask: (taskId: string) =>
+    request<AgentTask>(`/api/agent/tasks/${taskId}/resume`, { method: "POST" }),
+  cancelAgentTask: (taskId: string) =>
+    request<AgentTask>(`/api/agent/tasks/${taskId}/cancel`, { method: "POST" }),
+};

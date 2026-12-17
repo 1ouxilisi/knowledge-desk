@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import tempfile
 import threading
 import time
 from collections import OrderedDict
@@ -31,16 +32,23 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from . import api_admin
 from .agent import loop as agent_loop
 from .agent import team as agent_team
+from .agent.runtime import AgentTaskStore, TaskConflict, TaskError, TaskNotFound, TaskRuntime
+from .auth import ensure_bootstrap_admin
 from .config import settings
+from .db import Database, default_db_path
 from .ingest import UnsupportedFile, parse_upload
 from .limits import LIMITER, client_key, token_from_env
 from .metrics import METRICS
+from .persistent import PersistentKnowledgeStore, StoreRegistry
+from .rag.embedding import build_embedding_provider
 from .rag.llm import build_provider
 from .rerank import cross_score, rerank as rerank_candidates
 from .seed import load_seed_pieces
 from .store import KnowledgeStore
+from .workspaces import default_workspace
 
 BASE_DIR = Path(__file__).resolve().parent          # backend/app
 BACKEND_DIR = BASE_DIR.parent                        # backend
@@ -52,10 +60,53 @@ SEED_CANDIDATES = [
     (BACKEND_DIR / "data" / "knowledge.json", "Safety & Task Basics"),
 ]
 
-store = KnowledgeStore(settings.chunk_size, settings.chunk_overlap)
-provider = build_provider()
+# Two storage modes. Persistent is the product default: a customer's documents
+# must survive a restart. RAG_EPHEMERAL=1 is for tests and for the public demo
+# Space, where an empty database every boot is the desired behaviour.
+EPHEMERAL = os.environ.get("RAG_EPHEMERAL", "").strip() in {"1", "true", "yes"}
 
-app = FastAPI(title="Knowledge Desk", version="1.0.0")
+_store_registry: StoreRegistry | None = None
+_database: Database | None = None
+_default_workspace_id = "default"
+
+if EPHEMERAL:
+    store = KnowledgeStore(settings.chunk_size, settings.chunk_overlap)
+else:
+    _database = Database(default_db_path())
+    _bootstrap_ws = default_workspace(_database)
+    _default_workspace_id = _bootstrap_ws.id
+    _store_registry = StoreRegistry(
+        _database,
+        settings.chunk_size,
+        settings.chunk_overlap,
+        build_embedding_provider(),
+    )
+    store = _store_registry.get(_default_workspace_id)
+    for ws in __import__("app.workspaces", fromlist=["list_workspaces"]).list_workspaces(_database):
+        _store_registry.get(ws.id).reconcile()
+    _bootstrap = ensure_bootstrap_admin(_database)
+    if _bootstrap:
+        print(
+            f"[knowledge-desk] 已创建管理员账号 {_bootstrap[0]}，初始密码：{_bootstrap[1]}\n"
+            "[knowledge-desk] 请登录后立刻修改密码。该密码只显示这一次。",
+            flush=True,
+        )
+
+# Durable agent tasks live in the same SQLite file as the knowledge base in
+# product mode, so the existing backup/restore script carries them along. The
+# ephemeral demo/tests use a per-process temp database instead.
+if EPHEMERAL:
+    _task_database = Database(
+        os.path.join(tempfile.gettempdir(), f"knowledge-desk-tasks-{os.getpid()}.db")
+    )
+else:
+    _task_database = _database
+
+TASK_STORE = AgentTaskStore(_task_database)
+provider = build_provider()
+AGENT_TASKS = TaskRuntime(TASK_STORE, provider)
+
+app = FastAPI(title="Knowledge Desk", version="3.0.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -128,7 +179,11 @@ def seed_from_items() -> None:
         return
 
 
-seed_from_items()
+# 种子语料只在 demo 模式下灌。产品交付时装完就该是空库——客户第一眼看到
+# 20 条关于 RAG 技术的自问自答，会以为这是作者没清干净的示例，而不是自己的
+# 知识库。要演示效果时用 RAG_SEED_DEMO=1 临时打开。
+if EPHEMERAL or os.environ.get("RAG_SEED_DEMO", "").strip() in {"1", "true", "yes"}:
+    seed_from_items()
 
 
 def warm_up() -> None:
@@ -158,6 +213,31 @@ class ChatRequest(BaseModel):
     # Client-generated idempotency key. Retrying with the same id replays the
     # original event stream instead of billing a second LLM round trip.
     request_id: Optional[str] = Field(default=None, max_length=64)
+    # Which knowledge base to answer from. Omitted means the default one, which
+    # keeps the public demo and the tests working unchanged.
+    workspace: Optional[str] = Field(default=None, max_length=64)
+
+
+class TaskApprovalRequest(BaseModel):
+    approved: bool = True
+
+
+def pick_store(workspace_id: Optional[str] = None):
+    """Resolve a request's knowledge base to its store.
+
+    In ephemeral mode there is exactly one store and ``workspace_id`` is
+    ignored, so the public demo cannot be pointed at a different corpus by a
+    query string.
+    """
+    if _store_registry is None:
+        return store
+    if workspace_id:
+        from .workspaces import get_workspace
+
+        if _database is not None and get_workspace(_database, workspace_id) is None:
+            raise HTTPException(404, "知识库不存在")
+        return _store_registry.get(workspace_id)
+    return store
 
 
 # Idempotency state. Bounded so a stream of distinct keys cannot grow without
@@ -332,6 +412,8 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
     if replay is not None:
         return replay
 
+    kb = pick_store(req.workspace)
+
     async def event_stream():
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue = asyncio.Queue()
@@ -346,7 +428,7 @@ async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
         def work() -> None:
             try:
                 emit("stage", {"stage": "retrieve", "label": "检索知识库"})
-                retrieved = store.search(query, settings.top_k)
+                retrieved = kb.search(query, settings.top_k)
                 emit(
                     "retrieved",
                     {
@@ -470,7 +552,7 @@ def team(req: ChatRequest) -> Dict[str, Any]:
     """
     started = time.perf_counter()
     run = agent_team.run_team(
-        store,
+        pick_store(req.workspace),
         provider,
         req.message.strip(),
         generation_question=_compose_question(req.message, req.history),
@@ -515,6 +597,8 @@ async def agent_chat(req: ChatRequest, request: Request) -> StreamingResponse:
     if replay is not None:
         return replay
 
+    kb = pick_store(req.workspace)
+
     async def event_stream():
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue = asyncio.Queue()
@@ -529,7 +613,7 @@ async def agent_chat(req: ChatRequest, request: Request) -> StreamingResponse:
         def work() -> None:
             try:
                 emit("stage", {"stage": "plan", "label": "规划任务"})
-                run = agent_loop.run(store, provider, query)
+                run = agent_loop.run(kb, provider, query)
                 emit(
                     "plan",
                     {
@@ -668,6 +752,87 @@ def _compose_question(message: str, history: List[Dict[str, str]]) -> str:
     lines.append("")
     lines.append(f"Question: {message.strip()}")
     return "\n".join(lines)
+
+
+# ----------------------------------------------------------- agent tasks
+
+def _task_or_404(task_id: str) -> Dict[str, Any]:
+    task = TASK_STORE.get(task_id)
+    if task is None:
+        raise HTTPException(404, "任务不存在")
+    return task
+
+
+@app.post("/api/agent/tasks")
+def create_agent_task(req: ChatRequest) -> Dict[str, Any]:
+    """Create a durable task and run until completion or an approval gate."""
+    kb = pick_store(req.workspace)
+    try:
+        task = AGENT_TASKS.create(
+            kb,
+            req.message.strip(),
+            workspace_id=req.workspace or _default_workspace_id,
+            generation_question=_compose_question(req.message, req.history),
+        )
+    except TaskError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    METRICS.task_created(task["status"])
+    return task
+
+
+@app.get("/api/agent/tasks/{task_id}")
+def get_agent_task(task_id: str) -> Dict[str, Any]:
+    return _task_or_404(task_id)
+
+
+@app.post("/api/agent/tasks/{task_id}/approve")
+def approve_agent_task(task_id: str, req: TaskApprovalRequest) -> Dict[str, Any]:
+    """Approve or reject the pending write operation, then resume the task."""
+    kb = pick_store(_task_or_404(task_id)["workspace"])
+    try:
+        return AGENT_TASKS.approve(task_id, kb, approved=req.approved)
+    except TaskNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except TaskConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except TaskError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/agent/tasks/{task_id}/resume")
+def resume_agent_task(task_id: str) -> Dict[str, Any]:
+    """Recover a task left running by a crash; completed steps are not re-run."""
+    kb = pick_store(_task_or_404(task_id)["workspace"])
+    try:
+        return AGENT_TASKS.resume(task_id, kb)
+    except TaskNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except TaskConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except TaskError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/agent/tasks/{task_id}/cancel")
+def cancel_agent_task(task_id: str) -> Dict[str, Any]:
+    try:
+        return AGENT_TASKS.cancel(task_id)
+    except TaskNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except TaskConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.get("/api/agent/notes")
+def list_agent_notes(workspace: Optional[str] = None) -> Dict[str, Any]:
+    return {"items": TASK_STORE.list_notes(workspace or _default_workspace_id)}
+
+
+# ------------------------------------------------------------- admin routes
+
+if not EPHEMERAL and _database is not None and _store_registry is not None:
+    api_admin.install(_database, _store_registry, settings.max_upload_mb)
+    app.include_router(api_admin.router)
 
 
 # ------------------------------------------------------------- static front

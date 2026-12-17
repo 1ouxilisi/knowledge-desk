@@ -1,16 +1,28 @@
 # Knowledge Desk · RAG 知识台
 
-> 项目主页（公网）：https://1ouxilisi.github.io/knowledge-desk/  
-> 在线轻量版：https://knowledge-desk-production-59375a8a.up.railway.app （哈希向量 / 离线生成 / 守卫关闭）  
-> Windows 一键包：https://github.com/1ouxilisi/knowledge-desk/releases/tag/v1.0-demo
+自托管的文档问答系统：上传内部文档 → 切分索引 → 混合检索 → 重排序 → 流式回答，**每条回答带可回查的引用，没依据时明确拒答**。前后端同仓，`docker compose up -d` 一条命令起服务。
 
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/1ouxilisi/knowledge-desk)
+当前版本 **3.0**，形态是「能直接交付给客户的产品」：多知识库隔离、账号与角色权限、SQLite 持久化、一致性备份与恢复、Docker 单机部署；Agent 侧新增**可恢复任务运行时**（步骤级 checkpoint、写操作人工审批、失败重试、幂等恢复）。
 
-![首页](docs/home.png)
+![知识库问答](docs/v2_chat.png)
 
-一个可直接部署的 RAG 问答服务：上传文档 → 切分索引 → 混合检索 → 重排序 → 流式回答，回答带可回查的引用。
+> 面向采购方 IT 的安装、备份、升级、验收文档见 **[交付说明书.md](交付说明书.md)**。本文档写给开发者，讲架构与设计取舍。
 
-前后端同仓，`docker build` 一条命令出镜像；不配置任何 API Key 也能跑（离线抽取式回答），配上任意 OpenAI 兼容端点即切换为真实模型生成。
+| 界面 | |
+|---|---|
+| 成员与角色 | ![成员](docs/v2_members.png) |
+| 审计日志 | ![审计](docs/v2_audit.png) |
+| 备份下载 | ![备份](docs/v2_backup.png) |
+| 任务模式（审批通过后） | ![任务模式](docs/v3_task.png) |
+
+线上试玩（demo 形态，哈希向量、无账号）：
+[项目主页](https://1ouxilisi.github.io/knowledge-desk/) · [在线轻量版](https://knowledge-desk-production-59375a8a.up.railway.app) · [Windows 一键包](https://github.com/1ouxilisi/knowledge-desk/releases/tag/v1.0-demo)
+
+```bash
+cp .env.example .env      # 改两处：端口、管理员邮箱
+docker compose up -d --build
+docker compose logs -f    # 首次启动打印管理员初始密码，只打印一次
+```
 
 ---
 
@@ -34,14 +46,15 @@
    │  POST /api/agent  ── SSE ──▶  以上事件 + plan / tool
    ▼
 FastAPI
-   ├─ ingest.py    解析 (.md/.txt/.csv/.json/.pdf) → 结构优先切分 + 重叠
+   ├─ ingest.py    解析 (.md/.txt/.csv/.json/.pdf/.docx) → 结构优先切分 + 重叠
    ├─ store.py     文档存储 + 混合索引（稠密向量 0.6 + 词法 TF-IDF 0.4）
    ├─ rerank.py    二阶段重排（LLM 打分，失败退回启发式）
    ├─ rag/llm.py   任 OpenAI 兼容端点；无 key 时走离线抽取式
    └─ agent/       先规划，再调工具，最后生成
-        ├─ tools.py    检索 / 统计 / 文档清单 / 算术，四个确定性工具
+        ├─ tools.py    检索 / 统计 / 文档清单 / 算术，四个只读工具
         ├─ planner.py  模型规划（JSON）或规则路由，二选一
-        └─ loop.py     执行、去重、兜底
+        ├─ loop.py     单次 SSE 执行、去重、兜底
+        └─ runtime.py  可恢复任务：SQLite checkpoint / 审批闸 / 重试 / 幂等写入
 ```
 
 技术栈：FastAPI · Pydantic · React 18 · TypeScript · Vite · Tailwind。
@@ -185,7 +198,7 @@ python tools/eval_retrieval.py --local        # 含本地 bge-small-zh
 
 前两个信号一开始在 8 条上看着可分（句级：有答案 0.725–0.950 / 无答案 0.488–0.672），扩到 29 条后重叠了。**这就是为什么没有动阈值**：任何能把「权重怎么定」挡掉的线，都会顺手把 0.572 那条真问题一起挡掉。
 
-交叉编码器不一样：它把 query 和段落拼成一对打分，看的是两者的交互，不是两个独立向量的相似度。22 条有答案最低 0.406、14 条无答案最高 0.421，当时只有「数据库选型为什么不用 Postgres」一条压在线上没挡住（复测这题给 0.548，分数会随候选段落集合浮动，见下）。模型是 `bge-reranker-base`（约 1.1 GB），`RAG_CROSS_RERANK=1` 开启，默认关。
+交叉编码器不一样：它把 query 和段落拼成一对打分，看的是两者的交互，不是两个独立向量的相似度。22 条有答案最低 0.406、14 条无答案最高 0.421，当时只有「数据库选型为什么不用 Postgres」一条压在线上没挡住（复测这题给 0.548，分数会随候选段落集合浮动，见下）。模型是 `bge-reranker-base`（约 1.1 GB），`RAG_CROSS_RERANK=1` 开启，默认开。
 
 **它只做守卫，不做排序。** 第一版是拿它重排的，量出来更差：20 条集上 Recall@3 从 0.95 掉到 0.90——它打的是「这段是否直接回答」，一段间接相关但含答案的段落会被压下去。所以最终形态是排序仍用启发式，只用它的最高分决定「答还是拒」。
 
@@ -218,13 +231,13 @@ AUC 1.00；0.35 这条线上正例零误拒、负例零漏放，扫出来的最�
 
 因为校验必须在发布前完成，这个端点返回 JSON 而不是 SSE。流式等于先把没校验的句子交给用户，再回头道歉。
 
-前端有第三个模式开关「多角色」：点一下就能看到四角色各步耗时、覆盖分和「整条拒答」标记，不用开终端敲 curl。
+前端已有四个模式开关：快速问答、Agent、多角色、任务模式。「多角色」点一下就能看到四角色各步耗时、覆盖分和「整条拒答」标记，不用开终端敲 curl。
 
 **历史只进写作，不进证据。** 多轮时把上一轮对话拼进检索查询，上一轮的回答就会变成新问题的 top hit：同一题「混合检索的权重怎么定」，带两轮历史时 team 的覆盖分从 0.128 被顶到 1.0，答了；chat 仍按当前问题检索，照拒。现在 `/api/team` 的检索与守卫只看当前问题，历史只交给 Writer 消解指代——带历史与不带历史同判。
 
-44 秒实录（多角色拒答 → 快速问答照答 → 同题再拒 → Agent 规划）：`docs/演示视频_Knowledge_Desk.mp4`。
-
 ![多角色](docs/team.png)
+
+四角色编排的实测（本机、守卫关闭）：检索 23 ms → 分析 18 ms → 写作 0 ms → 校验通过，合计 0.04 s。参考 1.0 版本的完整实录（含拒答与 Agent 规划，界面是加登录之前的）：`docs/演示视频_Knowledge_Desk.mp4`。
 
 **三条出字路径共用同一道覆盖下限**：Writer/生成之前，交叉编码器给最优候选打分，覆盖这一项就替换掉一阶段分数，低于 0.35 直接走拒答（工具结果豁免）。这条是被自己撞出来的——同题「混合检索的权重怎么定」，`/api/chat` 判 0.128 拒答，`/api/team` 补了证据照答，`/api/agent` 拿一阶段 0.464 照答。一个语料库对一个问句给出两种答案，面试官挨个点一遍就看见了。修完实测：该题三条路径全拒（team 判 0.128），正常题三条路径都答（0.998）。
 
@@ -246,6 +259,47 @@ AUC 1.00；0.35 这条线上正例零误拒、负例零漏放，扫出来的最�
 1. **40 并发零失败。** 「线程安全的内存 store」不是嘴上说的——store 的读写锁、worker 线程回传 `asyncio.Queue`，都在这组数里被压过。
 2. **Agent 和 chat 吞吐几乎一样**（63.7 vs 60.3 req/s）。加一层编排没有变慢：规则规划是纯计算，工具调用复用同一条检索，不额外碰模型。
 3. **延迟随并发线性涨**（113 → 260 → 398 ms），吞吐见顶在 60 req/s 附近。瓶颈是本地 bge 的 CPU 推理，在 GIL 下就是串行的。换远端 embedding 或上多进程会完全改变这条曲线——这组数只说明**当前这个配置**的容量。
+
+---
+
+## Agent 3.0：可恢复任务与人工审批
+
+`/api/agent` 的 SSE 链路仍然是无状态的：连接断开，计划与工具证据就丢了。3.0 另加了一条**持久化任务 API**，把 Agent 从「一次聊天」升级为「可中断、可审计、可恢复的工作流」。前端相应新增第四个模式开关「任务模式」：创建任务后展示每一步的状态、尝试次数和耗时；遇到写操作会弹出「批准并继续 / 拒绝 / 取消任务」按钮，刷新页面后也可凭任务 ID 查询与恢复。
+
+```bash
+# 1) 创建任务。只读工具直接执行；需要审批的写工具停在 awaiting_approval
+curl -s -X POST localhost:8100/api/agent/tasks \
+  -H 'Content-Type: application/json' \
+  -d '{"message":"记一条笔记：保留证据优先"}'
+
+# 2) 查看任务。steps 里能看到每个工具的参数、状态、尝试次数、耗时
+curl -s localhost:8100/api/agent/tasks/<task_id>
+
+# 3) 批准或拒绝。批准后从 pending 步骤继续，已完成步骤不会重跑
+curl -s -X POST localhost:8100/api/agent/tasks/<task_id>/approve \
+  -H 'Content-Type: application/json' -d '{"approved":true}'
+
+# 4) 进程重启后恢复 running 任务（已完成步骤不重跑，写操作幂等）
+curl -s -X POST localhost:8100/api/agent/tasks/<task_id>/resume
+
+# 5) 查看已保存笔记
+curl -s localhost:8100/api/agent/notes
+```
+
+**状态机**：`running` → `completed` / `awaiting_approval` → `completed` / `cancelled` / `failed`。任务、步骤、审批结果、工具上下文和笔记全部落同一份 SQLite（`RAG_DB_PATH`），所以重启进程或重建容器后仍能查询和恢复。
+
+**和 JD 的对应关系**（都能在代码和测试里指到具体位置）：
+
+| JD 常见要求 | 本项目落地 |
+|---|---|
+| Function Calling / MCP | 4 个只读工具走 MCP stdio；任务 API 暴露第 5 个 `save_note`，带审批闸，MCP 默认不暴露写工具，防止绕过审批 |
+| 多步规划 / 多 Agent 编排 | `planner.py` LLM/规则双规划；`team.py` 检索/分析/写作/校验四角色；`runtime.py` 逐步 checkpoint 恢复 |
+| 记忆 / 状态管理 / 断点续跑 | `agent_tasks` + `agent_steps` 表；步骤级状态、参数、尝试次数、上下文持久化；`approve` / `resume` 从待办步骤继续，不重跑已完成步骤 |
+| 工具安全 / 人工确认 | `Tool.requires_approval`；写操作在未获批前不执行；拒绝直接 `approval_rejected` 取消 |
+| 容错 / 幂等 | 只读工具瞬时异常重试 1 次；`ToolError` 快速失败；写工具用 `workspace + task + content` 哈希做主键，崩溃恢复不重复写；`/api/chat` 与 `/api/agent` 另有 `request_id` 重放 |
+| 评估与可观测 | `steps[]` 返回每次尝试状态/耗时；`/api/metrics` 增加 `agent_tasks` 分状态计数；`tests/test_agent_tasks.py` 锁定审批、恢复、重试、幂等 |
+
+**边界**：当前 runtime 是单进程 + SQLite 串行状态机，不是分布式任务队列；多副本仍需要外置数据库与分布式锁（与 v2 的已知限制一致）。它解决的是「单机交付里，人机协作和进程重启不丢任务」，不是「无限并行的多 Agent 自治」。
 
 ---
 
@@ -302,7 +356,10 @@ npm run dev
 
 ```bash
 # A. 本地模型，离线、免费，但要装 torch（约 1 GB）
-pip install sentence-transformers
+#    版本按平台分：Linux/容器用 2.15.0+cpu；Windows 最高只到 2.9.1（官方 CPU 索引没有
+#    win 版 2.15.0，从 PyPI 取会拿到损坏的轮子：Invalid Wheel-Version in WHEEL file: None）
+pip install "torch==2.9.1+cpu" --index-url https://download.pytorch.org/whl/cpu
+pip install "transformers==5.27.1" "sentence-transformers==6.3.0"
 RAG_LOCAL_EMBEDDING=BAAI/bge-small-zh-v1.5 RAG_EMBEDDING_CACHE=~/.cache/hf \
   uvicorn app.main:app --port 8101
 
@@ -314,6 +371,28 @@ RAG_API_KEY=sk-xxx RAG_BASE_URL=https://api.siliconflow.cn/v1 \
 启动后看 `/api/status` 的 `embedding` 字段：`hash` 是占位，`local` 或 `api` 才是真语义。
 
 ## 部署
+
+交付形态是单机 compose，数据落在命名卷上：
+
+```bash
+sh scripts/verify_package.sh   # 先确认包里的构建输入齐全
+cp .env.example .env           # 改端口与管理员邮箱
+docker compose up -d --build
+```
+
+镜像内的 `/data` 是显式卷，重建容器不会带走知识库；以非 root 用户运行；模型在构建期下载好，运行期不联网。
+
+**模型来源**：Dockerfile 默认从 `hf-mirror.com` 拉 `BAAI/bge-small-zh-v1.5`——国内直连 huggingface.co 通常不通，这是国内客户构建时必踩的坑。海外机器用 `--build-arg HF_ENDPOINT=https://huggingface.co` 覆盖；内网环境把模型放进 `models/bge-small-zh-v1.5/`，Dockerfile 检测到就跳过下载，见 `models/README.md`。
+
+实测产物：镜像 `knowledge-desk:2.0` 2.25 GB，容器 45 秒内 `healthy`，容器内跑通登录 → 建库 → 上传 → 四问全过 → 跨库隔离 → `docker restart` 数据留存。
+
+镜像里两个容易踩的默认值已经设好：`HF_HUB_OFFLINE=1`（运行期不去 Hugging Face 校验版本，内网环境不会再空等 40 秒重试）、`RAG_EMBEDDING_CACHE=/opt/hf`（与构建期下载目录对齐，否则裸 `docker run` 会找不到模型——`HF_HOME` 指的是 `/opt/hf/hub`，差一层）。
+
+构建输入都已核验过：`python:3.12-slim` / `node:22-slim` 的 tag 在 registry 上存在，`BAAI/bge-small-zh-v1.5` 与 `BAAI/bge-reranker-base` 可拉取，五个 pip 包版本与 `torch==2.15.0+cpu` 均能从各自索引解析（torch 那条命令在干净环境 dry-run 能把全部依赖列全）。前端阶段 `npm ci && npm run build` 在干净目录实跑通过。Python 运行时三件套（torch 2.15.0+cpu / transformers 5.27.1 / sentence-transformers 6.3.0）钉死，是实测跑通的组合，不随上游发版漂移。
+
+完整的安装、备份、升级、验收步骤见 **[交付说明书.md](交付说明书.md)**。
+
+也可以只跑镜像（demo 用途）：
 
 ```bash
 docker build -t knowledge-desk .
@@ -339,10 +418,16 @@ docker run -p 8100:8100 -e RAG_API_KEY=sk-xxx knowledge-desk
 | `RAG_CHUNK_SIZE` | 450 | 切分块长（字符） |
 | `RAG_CHUNK_OVERLAP` | 80 | 块间重叠 |
 | `RAG_MAX_UPLOAD_MB` | 5 | 单文件上限 |
-| `RAG_CROSS_RERANK` | 关 | 开则加载交叉编码器当拒答守卫（不参与排序），首次拉约 1.1 GB 模型，单轮多约 400–500 ms |
+| `RAG_CROSS_RERANK` | 开 | 加载交叉编码器当拒答守卫（不参与排序），首次拉约 1.1 GB 模型，单轮多约 400–500 ms。关掉会答偏，对比见 5.4 |
 | `RAG_CROSS_MODEL` | `BAAI/bge-reranker-base` | 守卫用的交叉编码器 |
 | `RAG_RATE_LIMIT` | 0（关） | 每 IP 每分钟 `/api/*` 上限；60 秒滑动窗口，`/api/health` 永不限流 |
 | `RAG_API_TOKEN` | 空 | 设了就要求 `Authorization: Bearer <token>` 或 `X-API-Token` |
+| `RAG_DB_PATH` | `data/knowledge_desk.db` | 产品模式的 SQLite 文件；容器里固定为 `/data/knowledge_desk.db` |
+| `RAG_EPHEMERAL` | 空 | 设 `1` 退回纯内存模式（测试与公网 demo 用），**交付部署不要开** |
+| `RAG_ADMIN_EMAIL` | `admin@localhost` | 空库首次启动创建的管理员邮箱 |
+| `RAG_ADMIN_PASSWORD` | 空 | 留空则随机生成并只打印一次；设了就按设置的来（≥8 位） |
+| `RAG_SESSION_TTL` | `604800` | 登录会话有效期（秒），默认 7 天 |
+| `RAG_SEED_DEMO` | 空 | 设 `1` 时首次启动灌入内置的 20 条示例语料；产品交付保持关闭，装完是空库 |
 
 ## API
 
@@ -352,9 +437,17 @@ docker run -p 8100:8100 -e RAG_API_KEY=sk-xxx knowledge-desk
 - `POST /api/documents` — 上传并索引（multipart）
 - `DELETE /api/documents/{id}` — 删除并重建索引
 - `POST /api/chat` — SSE 流式问答
-- `POST /api/agent` — SSE 流式问答，生成前先规划并调用工具
+- `POST /api/agent` — SSE 流式问答，生成前先规划并调用工具（单次、无状态）
+- `POST /api/agent/tasks` — 创建可恢复 Agent 任务；只读步骤直接执行，写操作停在 `awaiting_approval`
+- `GET /api/agent/tasks/{id}` — 查询任务状态、计划、步骤、证据与答案
+- `POST /api/agent/tasks/{id}/approve` — 批准/拒绝待确认步骤并续跑（body `{"approved": true}`）
+- `POST /api/agent/tasks/{id}/resume` — 进程重启后恢复处于 `running` 的任务（已完成步骤不重跑）
+- `POST /api/agent/tasks/{id}/cancel` — 取消未结束任务
+- `GET /api/agent/notes` — 查看已批准保存的笔记
 - `POST /api/team` — 四角色（检索 / 规划 / 写作 / 校验），JSON 返回，校验不过改拒答
 - `GET /api/metrics` — 自报数字：请求数、错误数、答题/拒答、拒答率、P50/P95（窗口 500，进程内）
+
+`/api/admin/*` 用两种方式认证，任选其一：session cookie `kd_session`（浏览器登录后自动带），或请求头 `Authorization: Bearer <token>`（`POST /api/admin/login` 返回的 `token` 字段）。两条路等价，脚本集成不需要模拟 cookie。
 
 MCP 不是 HTTP 端点：`cd backend && python3 -m app.mcp_server` 起一个 stdio 服务，把四个工具借给任意 MCP 客户端，见上文「对外接口」一节。
 
@@ -367,21 +460,22 @@ MCP 不是 HTTP 端点：`cd backend && python3 -m app.mcp_server` 起一个 std
 ## 测试
 
 ```bash
-cd backend && python -m pytest tests -q     # 49 passed
+cd backend && pip install -r requirements.txt pytest httpx && python -m pytest tests -q   # 106 passed
 ```
 
-覆盖：切分边界、超长段硬切、短文本整段、索引进出、空文档报错、健康与状态、种子块与条目一一对齐、SSE 事件顺序、同名 `request_id` 的流重放、无 `request_id` 时不缓存、上传删除、非法类型 415；拒答：低覆盖率返回统一拒答、工具结果不带分数不误判、阈值本身锁定；Agent 侧：`calc` 拒绝非算式输入、意图路由不瞎猜算术、重复调用被中断、全部工具失败退回收敛、未知工具不抛异常、来源意图的模式化匹配、`/api/agent` 事件顺序；MCP 侧：`initialize` 协议版本、四个工具的 JSON Schema、`tools/call` 走通一个真实工具、未知方法返回 -32601；指标侧：字段齐全、P95 不小于 P50、一次对话只计一次答题或拒答；一致性与多角色侧：`/api/chat`、`/api/agent`、`/api/team` 对同一题同判（0.128 全拒 / 0.961 全答两向都测）、四角色顺序与校验通过、超纲题改拒答、伪造引用 [9] 被校验判失败并整条换拒答；限流侧：窗口内第 3 次 429 且带 Retry-After、`/api/health` 不被限流；鉴权侧：无 token 401、Bearer 与 X-API-Token 均放行。
+覆盖：切分边界、超长段硬切、短文本整段、索引进出、空文档报错、健康与状态、种子块与条目一一对齐、**可恢复任务**（7 条：只读任务完成并落库、写工具审批前不执行、批准后恢复且不重跑已完成步骤、拒绝不写入、瞬时异常重试一次、笔记写入幂等、API 审批/取消/404/409 全链路）、**持久化**（12 条：写入后重启仍在、零分块文档被 reconcile 清掉、向量 BLOB 往返精度、备份快照一致）、**升级迁移**（4 条：旧库自动补列且数据保留、结构版本写回、全新库与升级库结构一致、重复打开幂等）、**账号与权限**（8 条：登录/登出/会话过期、成员越权建库 403、不能删最后一个管理员、改密后旧会话失效）、**条款级抽取**（10 条：覆盖率区分可答与不可答、双问题合并、句尾不重复加句号）、SSE 事件顺序、同名 `request_id` 的流重放、无 `request_id` 时不缓存、上传删除、非法类型 415；拒答：低覆盖率返回统一拒答、工具结果不带分数不误判、阈值本身锁定；Agent 侧：`calc` 拒绝非算式输入、意图路由不瞎猜算术、重复调用被中断、全部工具失败退回收敛、未知工具不抛异常、来源意图的模式化匹配、`/api/agent` 事件顺序；MCP 侧：`initialize` 协议版本、四个工具的 JSON Schema、`tools/call` 走通一个真实工具、未知方法返回 -32601；指标侧：字段齐全、P95 不小于 P50、一次对话只计一次答题或拒答；一致性与多角色侧：`/api/chat`、`/api/agent`、`/api/team` 对同一题同判（0.128 全拒 / 0.961 全答两向都测）、四角色顺序与校验通过、超纲题改拒答、伪造引用 [9] 被校验判失败并整条换拒答；限流侧：窗口内第 3 次 429 且带 Retry-After、`/api/health` 不被限流；鉴权侧：无 token 401、Bearer 与 X-API-Token 均放行。
 
 ## 已知限制
 
-- 索引在进程内存里，重启后需要重新上传（demo 定位；生产应换成 pgvector 或 Qdrant 并持久化）
-- 部署在免费实例（HF Space 等）上时，文件系统是临时的：重新部署、重启或从休眠唤醒，**你上传的文档会消失**，服务会重新从 `backend/data/kb.json` 的 20 条种子语料建索引。预置内容不受影响
+- **持久化只在产品模式下生效。** 默认（`RAG_DB_PATH=data/knowledge_desk.db`）落 SQLite，重启/重建容器都保留；设 `RAG_EPHEMERAL=1` 时退回纯内存，重启即丢——这是给测试和公网 demo 用的开关，交付部署不要开
+- 部署在免费实例（HF Space 等）上时文件系统是临时的：重新部署、重启或从休眠唤醒，**你上传的文档会消失**，服务会重新从 `backend/data/kb.json` 的 20 条种子语料建索引。这条只适用于 demo 部署，正式交付用 compose 加卷就不会遇到
 - 单进程内锁，多实例部署需要外置存储与分布式锁
 - 幂等缓存同样是进程内、128 条、重启即丢；多副本之间不共享，跨实例幂等需要 Redis
 - 有可选的 Bearer token 与按 IP 的 60 秒窗口限流，默认都关、只挡爬虫不挡机器人网络；没有用户体系、配额与 WAF
 - 中文分词按字符切，没有引入 jieba；在中文语料上词法那一路的精度还可以，但专有名词仍建议加自定义词典
 - 评测集只有 20 条，且由我自己编写——它足以暴露方案之间的相对差异，不足以代表真实流量分布
-- Agent 的工具集是固定的四个，没有开放注册；要加工具得改 `build_registry`，这是有意的收敛
+- `/api/agent` 的只读工具集固定为四个；任务 API 另有一个审批后才能执行的 `save_note`，仍没有开放注册——要加工具得改 `build_registry` / `runtime._tools`，这是有意的收敛
+- Agent 任务运行时是单进程 SQLite 状态机，保证「重启不丢、审批不绕过、已完成不重跑」；不提供跨实例分布式调度，也不并行执行同任务的多个步骤
 - 规则规划的中文意图覆盖靠模式而非词表穷举，实测 20 条上 0.850；英文提问 0/2 全部落到检索，这是设计边界，修法是接模型规划而不是加英文关键词
 - 规划评测集只有 20 条，且修复用的就是它，0.850 有乐观偏差
 - 拒答阈值 0.35 是按这份 20 条种子语料的分数量出来的（覆盖 0.546–0.715 / 不覆盖 0.248–0.444），换语料必须重标；句级余弦与 top1-top2 间隔这两个候选信号在 23 + 6 条对照上均与有答案组重叠，所以没有换；交叉编码器在明确离题的 14 条上全挡（0.000–0.006）、有答案的 20 条零误拒（0.406–0.999），但「话题相关、细节缺失」这一档仍逐条不稳（「多轮对话里检索要注意什么」0.458 漏放），且它默认关闭，关着时系统只挡完全无关——详见「拒答」一节的实验表与 `tools/eval_guard.py`

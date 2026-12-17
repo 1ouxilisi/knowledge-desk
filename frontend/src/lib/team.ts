@@ -15,7 +15,7 @@ export type TeamResult = {
  * released, so the client cannot stream it. One request, one finished answer.
  */
 export async function fetchTeam(
-  body: { message: string; history: { role: string; content: string }[] },
+  body: { message: string; history: { role: string; content: string }[]; workspace?: string },
   signal?: AbortSignal
 ): Promise<TeamResult> {
   const response = await fetch("/api/team", {

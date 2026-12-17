@@ -1,0 +1,17 @@
+% 交付说明书 PDF 的排版头。放在仓库里而不是 /tmp，
+% 因为 /tmp 会被清理，导致"文档改了、PDF 没重出"而无人察觉。
+\usepackage{xeCJK}
+\setCJKmainfont{Noto Serif CJK SC}
+\setCJKsansfont{Noto Sans CJK SC}
+\setCJKmonofont{Noto Sans Mono CJK SC}
+\setmonofont{DejaVu Sans Mono}[Scale=0.86]
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Knowledge Desk 交付说明书 v2.0}
+\fancyfoot[C]{\small \thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\usepackage{booktabs}
+\usepackage{longtable}
+\setlength{\LTpre}{6pt}
+\setlength{\LTpost}{6pt}

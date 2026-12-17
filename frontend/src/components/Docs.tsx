@@ -8,7 +8,7 @@ type Props = {
   onDelete: (id: string) => Promise<void>;
 };
 
-const ACCEPT = ".md,.markdown,.txt,.pdf,.csv,.json";
+const ACCEPT = ".md,.markdown,.txt,.pdf,.docx,.csv,.json,.yaml,.yml,.log";
 
 export default function Docs({ docs, status, onUpload, onDelete }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);

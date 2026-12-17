@@ -1,5 +1,20 @@
+# 核心依赖。装完这些就能跑测试，也能跑无模型模式（哈希向量 + 离线抽取式回答）。
 fastapi==0.165.0
 uvicorn[standard]==0.40.0
 pydantic==2.11.7
 python-multipart==0.0.20
 pypdf==6.1.1
+python-docx==1.1.2
+
+# 测试额外需要：
+#   pip install pytest httpx
+#
+# 真实中文向量（产品模式的默认配置）另需，体积较大、走 CPU 轮子：
+#   Linux / 容器：pip install "torch==2.15.0+cpu" --index-url https://download.pytorch.org/whl/cpu
+#   Windows：官方 CPU 索引里 cp312 的 win 轮子最高只到 2.9.1，2.15.0 装不了
+#            （从 PyPI 取会拿到损坏文件，报 Invalid Wheel-Version in WHEEL file: None）
+#            pip install "torch==2.9.1+cpu" --index-url https://download.pytorch.org/whl/cpu
+#   pip install "transformers==5.27.1" "sentence-transformers==6.3.0"
+# 实测跑通的两套组合：torch 2.15.0+cpu 与 2.9.1+cpu，均配 transformers 5.27.1 / ST 6.3.0。
+# 不要随手升级：transformers 5.x 与 4.x 的 API 差异会影响模型加载。
+# Dockerfile 已经装好，裸机部署才需要手动执行。

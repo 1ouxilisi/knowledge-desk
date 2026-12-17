@@ -53,7 +53,53 @@ export type TeamRole = {
   elapsed_ms: number;
 };
 
-export type ChatMode = "fast" | "agent" | "team";
+export type ChatMode = "fast" | "agent" | "team" | "task";
+
+export type TaskStatus =
+  | "running"
+  | "awaiting_approval"
+  | "completed"
+  | "cancelled"
+  | "failed";
+
+export type AgentTaskStep = {
+  index: number;
+  tool: string;
+  args: Record<string, unknown>;
+  why: string;
+  status: string;
+  attempts: number;
+  approved: boolean | null;
+  summary: string;
+  elapsed_ms: number;
+  error: string;
+};
+
+export type AgentTaskContext = {
+  title?: string;
+  text?: string;
+  score?: number;
+  [key: string]: unknown;
+};
+
+export type AgentTask = {
+  task_id: string;
+  workspace: string;
+  question: string;
+  planner: string;
+  status: TaskStatus;
+  stopped: string;
+  answer: string;
+  refused: boolean;
+  contexts: AgentTaskContext[];
+  steps: AgentTaskStep[];
+  pending: AgentTaskStep | null;
+  error: string;
+  created_at: number;
+  updated_at: number;
+};
+
+export type TaskAction = "approve" | "reject" | "cancel" | "resume";
 
 export type Message = {
   id: string;
@@ -76,4 +122,6 @@ export type Message = {
   tools?: ToolTrace[];
   planner?: string;
   agent?: boolean;
+  task?: AgentTask;
+  taskBusy?: boolean;
 };

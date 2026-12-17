@@ -42,6 +42,10 @@ _SOURCE_PATTERN = re.compile(
 )
 _CALC_HINTS = ("算一下", "计算", "百分比", "占比", "乘以", "除以", "加", "减", "多少倍")
 _CALC_PATTERN = re.compile(r"[-+*/%^×÷]|(\d+\s*[%％])")
+_NOTE_PATTERN = re.compile(
+    r"^(?:请|帮我)?\s*(?:记一条笔记|记个笔记|保存一条笔记|保存笔记|写入笔记|存成笔记)"
+    r"\s*[：:，,\s]*(.*)$"
+)
 
 
 def _looks_like_math(question: str) -> bool:
@@ -53,6 +57,10 @@ def _looks_like_math(question: str) -> bool:
 def rule_plan(question: str) -> List[Step]:
     """Keyword routing. One step only — see the module docstring."""
     text = question.strip()
+    note_match = _NOTE_PATTERN.match(text)
+    if note_match:
+        content = (note_match.group(1).strip() or text)[:1000]
+        return [Step(tool="save_note", args={"content": content}, why="用户要求保存笔记")]
     if _SOURCE_PATTERN.search(text):
         return [Step(tool="list_sources", args={"limit": 10}, why="问题在问有哪些文档")]
     if _STATS_PATTERN.search(text):
@@ -78,7 +86,8 @@ PLAN_PROMPT = """你是一个任务规划器。根据用户问题，从下面的
 2. 格式：{{"steps":[{{"tool":"工具名","args":{{...}},"why":"一句话理由"}}]}}
 3. 如果一个问题只需要查资料，就只用 search_knowledge 一次。
 4. 问文档数量或规模用 doc_stats；问有哪些文档用 list_sources；需要算数用 calc。
-5. args 必须符合工具签名，不要编造参数名。
+5. 只有用户明确要求保存、记录一段内容时才用 save_note；它是写操作，会停下来等人工确认。
+6. args 必须符合工具签名，不要编造参数名。
 
 用户问题：{question}
 """

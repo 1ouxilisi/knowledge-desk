@@ -11,6 +11,9 @@ node_modules/
 npm-debug.log*
 # 构建产物随仓库提交，Render 直接托管，免去服务端 npm 构建
 
+# Local data
+backend/data/*.db*
+
 # Local
 .env
 .env.local
@@ -18,3 +21,6 @@ npm-debug.log*
 .DS_Store
 docs/*.tmp
 .hf/
+
+# 离线构建用的模型（92 MB，客户自己按 models/README.md 准备，不进版本库）
+models/bge-small-zh-v1.5/

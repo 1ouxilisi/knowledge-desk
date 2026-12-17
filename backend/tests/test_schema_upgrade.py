@@ -1,0 +1,75 @@
+"""Upgrade path: an existing database must gain new columns, not break.
+
+The customer upgrades by pulling a new image. ``CREATE TABLE IF NOT EXISTS``
+would silently skip a table that already exists, so a release that adds a
+column would leave that customer's database one column short — and the failure
+would surface later as ``no such column`` inside a request, not at boot.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+
+from app.db import SCHEMA_VERSION, Database
+
+
+def test_new_column_is_added_to_an_existing_table(tmp_path):
+    """Simulate the customer's database predating a column we now declare."""
+    path = tmp_path / "upgrade.db"
+
+    first = Database(path)
+    first.execute(
+        "INSERT INTO workspaces (id, name, description, created_at) VALUES (?,?,?,?)",
+        ("ws1", "旧库", "", 1.0),
+    )
+
+    # Drop the column to recreate the shape of an older release's database.
+    conn = sqlite3.connect(path)
+    conn.execute("ALTER TABLE documents DROP COLUMN sha256")
+    conn.commit()
+    conn.close()
+
+    upgraded = Database(path)
+    columns = [row[1] for row in upgraded.query("PRAGMA table_info(documents)")]
+    assert "sha256" in columns, "升级后应当补回 sha256 列"
+
+    # The point of the upgrade is that it does not cost the customer data.
+    names = [row["name"] for row in upgraded.query("SELECT name FROM workspaces")]
+    assert names == ["旧库"]
+
+
+def test_schema_version_is_stamped(tmp_path):
+    path = tmp_path / "stamped.db"
+    db = Database(path)
+    version = db.query_one("PRAGMA user_version")[0]
+    assert version == SCHEMA_VERSION
+
+
+def test_fresh_database_has_every_declared_column(tmp_path):
+    """A new install and an upgraded install must end up with the same shape."""
+    path = tmp_path / "fresh.db"
+    db = Database(path)
+    expected = {
+        "workspaces": {"id", "name", "description", "created_at"},
+        "documents": {
+            "id", "workspace_id", "title", "source",
+            "chars", "chunk_count", "created_at", "sha256",
+        },
+        "chunks": {"id", "workspace_id", "doc_id", "idx", "text"},
+        "users": {"id", "email", "password_hash", "role", "created_at", "last_login_at"},
+        "sessions": {"token", "user_id", "created_at", "expires_at"},
+        "settings": {"key", "value"},
+    }
+    for table, columns in expected.items():
+        actual = {row[1] for row in db.query(f"PRAGMA table_info({table})")}
+        assert columns <= actual, f"{table} 缺少 {columns - actual}"
+
+
+def test_upgrade_is_idempotent(tmp_path):
+    """Opening the same database twice must not try to re-add columns."""
+    path = tmp_path / "twice.db"
+    Database(path)
+    Database(path)  # 不抛异常即为通过
+    db = Database(path)
+    columns = [row[1] for row in db.query("PRAGMA table_info(documents)")]
+    assert len(columns) == len(set(columns)), "列不应重复添加"

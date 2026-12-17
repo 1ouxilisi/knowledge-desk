@@ -1,0 +1,496 @@
+"""Durable agent task runtime: plan → checkpoint → (approval) → resume → answer.
+
+The original ``/api/agent`` stream is intentionally single-pass: if the browser
+drops the connection, the tool calls and evidence are gone. This module adds the
+production shape that Agent job descriptions actually mean by "state / memory /
+tool calling / human approval":
+
+* every step and its args are persisted in SQLite before execution;
+* a step that requires human approval pauses the task with
+  ``awaiting_approval`` and survives a process restart;
+* approving resumes from the pending step — completed steps are never re-run;
+* read-only tools retry once on transient exceptions; ``ToolError`` (bad args)
+  fails fast;
+* write tools use a content/task-derived primary key, so a crash between the
+  write and the step commit cannot create a duplicate note.
+
+The runtime deliberately keeps the same safety boundaries as ``loop.py``:
+a hard cap on tool calls (via the planner), duplicate-call detection, and a
+plain-retrieval fallback when every tool failed.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import threading
+import time
+import uuid
+from typing import Any, Dict, List, Optional
+
+from ..db import Database
+from ..rag.llm import NO_ANSWER
+from ..store import KnowledgeStore
+from . import loop as agent_loop
+from .loop import _result_to_contexts
+from .planner import Step, plan
+from .tools import Tool, ToolError, build_registry, make_save_note_tool, run_tool
+
+TERMINAL_STATUSES = {"completed", "cancelled", "failed"}
+
+
+class TaskError(ValueError):
+    """Base error for task API callers."""
+
+
+class TaskNotFound(TaskError):
+    """No task with this id."""
+
+
+class TaskConflict(TaskError):
+    """Task state does not allow the requested transition."""
+
+
+def _now() -> float:
+    return round(time.time(), 3)
+
+
+def _json_load(raw: str, default: Any) -> Any:
+    try:
+        value = json.loads(raw or "")
+        return value if isinstance(value, type(default)) else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _signature(tool: str, args: Dict[str, Any]) -> str:
+    return f"{tool}:{json.dumps(args or {}, sort_keys=True, ensure_ascii=False)}"
+
+
+def _step_view(row: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "index": row["idx"],
+        "tool": row["tool"],
+        "args": _json_load(row["args_json"], {}),
+        "why": row["why"],
+        "status": row["status"],
+        "attempts": row["attempts"],
+        "approved": None if row["approved"] is None else bool(row["approved"]),
+        "summary": row["summary"],
+        "elapsed_ms": row["elapsed_ms"],
+        "error": row["error"],
+    }
+
+
+class AgentTaskStore:
+    """SQLite persistence for tasks, steps and approved notes."""
+
+    _TASK_FIELDS = {
+        "status", "stopped", "answer", "contexts_json",
+        "pending_index", "error", "updated_at",
+    }
+    _STEP_FIELDS = {
+        "status", "attempts", "approved", "summary",
+        "elapsed_ms", "error", "updated_at",
+    }
+
+    def __init__(self, db: Database):
+        self.db = db
+
+    # ------------------------------------------------------------- create
+
+    def create(
+        self,
+        task_id: str,
+        workspace_id: str,
+        question: str,
+        generation_question: str,
+        planner: str,
+        steps: List[Step],
+    ) -> None:
+        now = _now()
+        with self.db.connect() as conn:
+            conn.execute(
+                "INSERT INTO agent_tasks("
+                "id, workspace_id, question, generation_question, planner, status, stopped, "
+                "answer, contexts_json, pending_index, error, created_at, updated_at"
+                ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    task_id, workspace_id, question, generation_question, planner,
+                    "running", "", "", "[]", 0, "", now, now,
+                ),
+            )
+            conn.executemany(
+                "INSERT INTO agent_steps("
+                "task_id, idx, tool, args_json, why, status, attempts, approved, "
+                "summary, elapsed_ms, error, updated_at"
+                ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                [
+                    (
+                        task_id, index, step.tool,
+                        json.dumps(step.args or {}, ensure_ascii=False),
+                        step.why, "pending", 0, None, "", 0, "", now,
+                    )
+                    for index, step in enumerate(steps)
+                ],
+            )
+
+    # -------------------------------------------------------------- read
+
+    def _task_row(self, task_id: str) -> Optional[Dict[str, Any]]:
+        row = self.db.query_one("SELECT * FROM agent_tasks WHERE id=?", (task_id,))
+        return dict(row) if row is not None else None
+
+    def _steps(self, task_id: str) -> List[Dict[str, Any]]:
+        rows = self.db.query(
+            "SELECT * FROM agent_steps WHERE task_id=? ORDER BY idx", (task_id,)
+        )
+        return [dict(row) for row in rows]
+
+    def get(self, task_id: str) -> Optional[Dict[str, Any]]:
+        task = self._task_row(task_id)
+        if task is None:
+            return None
+        steps = [_step_view(row) for row in self._steps(task_id)]
+        contexts = _json_load(task["contexts_json"], [])
+        pending = next((step for step in steps if step["status"] == "awaiting_approval"), None)
+        return {
+            "task_id": task["id"],
+            "workspace": task["workspace_id"],
+            "question": task["question"],
+            "planner": task["planner"],
+            "status": task["status"],
+            "stopped": task["stopped"],
+            "answer": task["answer"],
+            "refused": bool(task["answer"].strip().startswith(NO_ANSWER)),
+            "contexts": contexts,
+            "steps": steps,
+            "pending": pending,
+            "error": task["error"],
+            "created_at": task["created_at"],
+            "updated_at": task["updated_at"],
+        }
+
+    def generation_question(self, task_id: str) -> str:
+        row = self.db.query_one(
+            "SELECT generation_question FROM agent_tasks WHERE id=?", (task_id,)
+        )
+        return str(row["generation_question"]) if row is not None else ""
+
+    # ------------------------------------------------------------- update
+
+    def update_task(self, task_id: str, **fields: Any) -> None:
+        values = {key: value for key, value in fields.items() if key in self._TASK_FIELDS}
+        values["updated_at"] = _now()
+        assignments = ", ".join(f"{key}=?" for key in values)
+        self.db.execute(
+            f"UPDATE agent_tasks SET {assignments} WHERE id=?",
+            (*values.values(), task_id),
+        )
+
+    def update_step(self, task_id: str, idx: int, **fields: Any) -> None:
+        values = {key: value for key, value in fields.items() if key in self._STEP_FIELDS}
+        values["updated_at"] = _now()
+        assignments = ", ".join(f"{key}=?" for key in values)
+        self.db.execute(
+            f"UPDATE agent_steps SET {assignments} WHERE task_id=? AND idx=?",
+            (*values.values(), task_id, idx),
+        )
+
+    # -------------------------------------------------------------- notes
+
+    def save_note(self, task_id: str, workspace_id: str, content: str) -> str:
+        """Idempotent write: same task + workspace + content always maps to one id."""
+        digest = hashlib.sha256(f"{workspace_id}|{task_id}|{content}".encode("utf-8")).hexdigest()
+        note_id = f"note-{digest[:12]}"
+        self.db.execute(
+            "INSERT OR IGNORE INTO agent_notes(id, workspace_id, content, task_id, created_at) "
+            "VALUES (?,?,?,?,?)",
+            (note_id, workspace_id, content, task_id, _now()),
+        )
+        return note_id
+
+    def list_notes(self, workspace_id: str) -> List[Dict[str, Any]]:
+        rows = self.db.query(
+            "SELECT id, content, task_id, created_at FROM agent_notes "
+            "WHERE workspace_id=? ORDER BY created_at DESC",
+            (workspace_id,),
+        )
+        return [dict(row) for row in rows]
+
+
+class TaskRuntime:
+    """Execute a plan step by step, checkpointing after every transition."""
+
+    def __init__(self, task_store: AgentTaskStore, provider):
+        self.store = task_store
+        self.provider = provider
+        self._locks_guard = threading.Lock()
+        self._locks: Dict[str, threading.RLock] = {}
+
+    def _lock_for(self, task_id: str) -> threading.RLock:
+        with self._locks_guard:
+            lock = self._locks.get(task_id)
+            if lock is None:
+                lock = threading.RLock()
+                self._locks[task_id] = lock
+            return lock
+
+    def _tools(self, kb: KnowledgeStore, task_id: str, workspace_id: str) -> Dict[str, Tool]:
+        tools = build_registry(kb)
+        tools["save_note"] = make_save_note_tool(
+            lambda content: self.store.save_note(task_id, workspace_id, content)
+        )
+        return tools
+
+    # ------------------------------------------------------------- create
+
+    def create(
+        self,
+        kb: KnowledgeStore,
+        question: str,
+        workspace_id: str = "",
+        generation_question: str = "",
+    ) -> Dict[str, Any]:
+        question = (question or "").strip()
+        if not question:
+            raise TaskError("问题不能为空")
+        task_id = uuid.uuid4().hex[:16]
+        tools = self._tools(kb, task_id, workspace_id)
+        steps, planner_name = plan(self.provider, question, tools)
+        with self._lock_for(task_id):
+            self.store.create(
+                task_id, workspace_id, question,
+                generation_question or question, planner_name, steps,
+            )
+            return self._advance_locked(task_id, kb)
+
+    # ------------------------------------------------------------- resume
+
+    def advance(self, task_id: str, kb: KnowledgeStore) -> Dict[str, Any]:
+        with self._lock_for(task_id):
+            return self._advance_locked(task_id, kb)
+
+    def resume(self, task_id: str, kb: KnowledgeStore) -> Dict[str, Any]:
+        """Resume a running task after a process restart; terminal states conflict."""
+        with self._lock_for(task_id):
+            task = self.store.get(task_id)
+            if task is None:
+                raise TaskNotFound("任务不存在")
+            if task["status"] == "awaiting_approval":
+                raise TaskConflict("任务在等待审批，请调用 approve")
+            if task["status"] in TERMINAL_STATUSES:
+                raise TaskConflict(f"任务已结束：{task['status']}")
+            return self._advance_locked(task_id, kb)
+
+    def approve(self, task_id: str, kb: KnowledgeStore, approved: bool = True) -> Dict[str, Any]:
+        with self._lock_for(task_id):
+            task = self.store.get(task_id)
+            if task is None:
+                raise TaskNotFound("任务不存在")
+            if task["status"] != "awaiting_approval":
+                raise TaskConflict(f"任务当前状态是 {task['status']}，不在等待审批")
+            pending = task["pending"]
+            if pending is None:
+                raise TaskConflict("没有待审批步骤")
+            idx = pending["index"]
+            if approved:
+                self.store.update_step(
+                    task_id, idx, approved=1, status="pending",
+                    summary="已批准，继续执行", error="",
+                )
+                self.store.update_task(task_id, status="running")
+                return self._advance_locked(task_id, kb)
+            self.store.update_step(
+                task_id, idx, approved=0, status="rejected",
+                summary="人工拒绝，已取消", error="",
+            )
+            self.store.update_task(
+                task_id, status="cancelled", stopped="approval_rejected", pending_index=idx,
+            )
+            return self.store.get(task_id)  # type: ignore[return-value]
+
+    def cancel(self, task_id: str) -> Dict[str, Any]:
+        with self._lock_for(task_id):
+            task = self.store.get(task_id)
+            if task is None:
+                raise TaskNotFound("任务不存在")
+            if task["status"] in TERMINAL_STATUSES:
+                raise TaskConflict(f"任务已结束：{task['status']}")
+            self.store.update_task(task_id, status="cancelled", stopped="cancelled")
+            return self.store.get(task_id)  # type: ignore[return-value]
+
+    # ------------------------------------------------------------ internal
+
+    def _execute_step(
+        self,
+        task_id: str,
+        idx: int,
+        tools: Dict[str, Tool],
+        step: Dict[str, Any],
+        contexts: List[Dict[str, Any]],
+    ) -> bool:
+        tool = tools.get(step["tool"])
+        if tool is None:
+            self.store.update_step(
+                task_id, idx, status="failed", error=f"未知工具：{step['tool']}",
+                summary=f"没有名为 {step['tool']} 的工具",
+            )
+            return False
+
+        max_attempts = 1 + max(0, int(tool.max_retries))
+        attempts = int(step.get("attempts") or 0)
+        if step["status"] == "done":
+            return True
+
+        while attempts < max_attempts:
+            attempts += 1
+            self.store.update_step(
+                task_id, idx, attempts=attempts, status="running", error="",
+            )
+            started = time.perf_counter()
+            try:
+                result = run_tool(tools, step["tool"], step["args"])
+                elapsed = result.elapsed_ms or int((time.perf_counter() - started) * 1000)
+                self.store.update_step(
+                    task_id, idx, status="done", summary=result.summary,
+                    elapsed_ms=elapsed, error="",
+                )
+                contexts.extend(_result_to_contexts(step["tool"], result))
+                self.store.update_task(
+                    task_id, contexts_json=json.dumps(contexts, ensure_ascii=False)
+                )
+                return True
+            except ToolError as exc:
+                elapsed = int((time.perf_counter() - started) * 1000)
+                self.store.update_step(
+                    task_id, idx, status="failed", summary=str(exc),
+                    elapsed_ms=elapsed, error=str(exc),
+                )
+                return False
+            except Exception as exc:  # transient bug/provider error: retry idempotent read tools
+                elapsed = int((time.perf_counter() - started) * 1000)
+                message = f"{type(exc).__name__}: {exc}"
+                if attempts < max_attempts:
+                    self.store.update_step(
+                        task_id, idx, status="retrying", summary=message,
+                        elapsed_ms=elapsed, error=message,
+                    )
+                    time.sleep(0.05 * attempts)
+                    continue
+                self.store.update_step(
+                    task_id, idx, status="failed", summary=message,
+                    elapsed_ms=elapsed, error=message,
+                )
+                return False
+        return False
+
+    def _advance_locked(self, task_id: str, kb: KnowledgeStore) -> Dict[str, Any]:
+        task = self.store.get(task_id)
+        if task is None:
+            raise TaskNotFound("任务不存在")
+        if task["status"] in TERMINAL_STATUSES:
+            return task
+
+        tools = self._tools(kb, task_id, task["workspace"])
+        contexts: List[Dict[str, Any]] = list(task["contexts"])
+        steps = self.store._steps(task_id)
+        seen: set[str] = set()
+        stopped = task["stopped"]
+
+        for row in steps:
+            idx = row["idx"]
+            step = _step_view(row)
+            if step["status"] == "done":
+                seen.add(_signature(step["tool"], step["args"]))
+                continue
+            if step["status"] in {"failed", "rejected"}:
+                continue
+            if step["status"] == "running":
+                # Process died mid-execution. Reset the attempt budget so the
+                # idempotent write can be safely re-run on resume.
+                self.store.update_step(
+                    task_id, idx, status="pending", attempts=0,
+                    summary="上次执行中断，重新执行", error="",
+                )
+                step.update(status="pending", attempts=0, summary="上次执行中断，重新执行", error="")
+
+            signature = _signature(step["tool"], step["args"])
+            if signature in seen:
+                self.store.update_step(
+                    task_id, idx, status="failed",
+                    summary="重复调用同一工具与参数，已中断", error="repeat",
+                )
+                self.store.update_task(task_id, stopped="repeat", pending_index=idx)
+                stopped = "repeat"
+                break
+            seen.add(signature)
+
+            tool = tools.get(step["tool"])
+            if tool is None:
+                self._execute_step(task_id, idx, tools, step, contexts)
+                continue
+
+            if tool.requires_approval and step["approved"] is None:
+                self.store.update_step(
+                    task_id, idx, status="awaiting_approval",
+                    summary="等待人工确认",
+                )
+                self.store.update_task(
+                    task_id, status="awaiting_approval",
+                    pending_index=idx, stopped=stopped,
+                )
+                return self.store.get(task_id)  # type: ignore[return-value]
+
+            if step["approved"] is False and tool.requires_approval:
+                self.store.update_step(
+                    task_id, idx, status="rejected", summary="人工拒绝，已取消",
+                )
+                self.store.update_task(
+                    task_id, status="cancelled", stopped="approval_rejected",
+                    pending_index=idx,
+                )
+                return self.store.get(task_id)  # type: ignore[return-value]
+
+            ok = self._execute_step(task_id, idx, tools, step, contexts)
+            if not ok:
+                continue
+            self.store.update_task(task_id, pending_index=idx + 1)
+
+        task = self.store.get(task_id)
+        if task is None:
+            raise TaskNotFound("任务不存在")
+        if task["status"] in TERMINAL_STATUSES:
+            return task
+
+        contexts = list(task["contexts"])
+        if not contexts:
+            # Same contract as /api/agent: an agent that returns nothing is
+            # worse than the RAG it replaced. Degrade to one plain retrieval.
+            hits = kb.search(task["question"], top_k=4)
+            contexts = [
+                {"title": chunk.doc_title, "text": chunk.text, "score": round(score, 3)}
+                for chunk, score in hits
+            ]
+            stopped = "fallback_search"
+            self.store.update_task(
+                task_id, contexts_json=json.dumps(contexts, ensure_ascii=False)
+            )
+
+        gen_q = self.store.generation_question(task_id) or task["question"]
+        try:
+            answer = self.provider.generate(gen_q, contexts)
+        except Exception as exc:  # keep the task inspectable instead of 500
+            self.store.update_task(
+                task_id, status="failed", stopped=stopped or "failed",
+                error=f"{type(exc).__name__}: {exc}",
+            )
+            return self.store.get(task_id)  # type: ignore[return-value]
+
+        self.store.update_task(
+            task_id, status="completed",
+            stopped=stopped if stopped in {"repeat", "fallback_search"} else "completed",
+            answer=answer, contexts_json=json.dumps(contexts, ensure_ascii=False),
+            pending_index=len(steps), error="",
+        )
+        return self.store.get(task_id)  # type: ignore[return-value]

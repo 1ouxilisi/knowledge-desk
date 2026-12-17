@@ -29,6 +29,9 @@ class Metrics:
         self._refusals = 0
         self._answers = 0
         self._agent_runs = 0
+        self._agent_tasks: Dict[str, int] = {
+            "completed": 0, "awaiting_approval": 0, "cancelled": 0, "failed": 0,
+        }
         self._latencies: Deque[Tuple[str, float]] = deque(maxlen=LATENCY_WINDOW)
 
     def request(self, path: str, status: int, ms: float) -> None:
@@ -41,6 +44,12 @@ class Metrics:
             # how long the user waited. Those are recorded by `stream()` instead.
             if path.startswith("/api/") and path not in _STREAMING_PATHS:
                 self._latencies.append((path, ms))
+
+    def task_created(self, status: str) -> None:
+        with self._lock:
+            if status not in self._agent_tasks:
+                self._agent_tasks[status] = 0
+            self._agent_tasks[status] += 1
 
     def stream(self, mode: str, ms: float, refused: Optional[bool]) -> None:
         """Record a finished conversation: how long the user waited, how it ended."""
@@ -77,6 +86,7 @@ class Metrics:
                 "refusals": refused,
                 "refusal_rate": round(refused / total, 3) if total else None,
                 "agent_runs": self._agent_runs,
+                "agent_tasks": dict(self._agent_tasks),
                 "window": len(all_ms),
                 "p50_ms": round(self._percentile(sorted(all_ms), 0.50), 1),
                 "p95_ms": round(self._percentile(sorted(all_ms), 0.95), 1),

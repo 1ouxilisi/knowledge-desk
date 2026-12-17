@@ -1,0 +1,271 @@
+"""Admin API end-to-end: login, workspaces, upload, members, backup.
+
+The router is mounted on a bare FastAPI app so the test does not depend on the
+product-mode globals in ``app.main`` (which the other tests deliberately run in
+ephemeral mode).
+"""
+
+from __future__ import annotations
+
+import io
+import os
+import tempfile
+import zipfile
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app import api_admin
+from app.auth import create_user
+from app.db import Database
+from app.persistent import StoreRegistry
+from app.rag.embedding import build_embedding_provider
+from app.workspaces import create_workspace
+
+
+@pytest.fixture()
+def client():
+    tmp = tempfile.mkdtemp()
+    db = Database(os.path.join(tmp, "admin.db"))
+    registry = StoreRegistry(db, 300, 60, build_embedding_provider())
+    create_user(db, "boss@example.com", "admin-pass-1", "admin")
+    create_user(db, "staff@example.com", "member-pass-1", "member")
+
+    app = FastAPI()
+    api_admin.install(db, registry, 5)
+    app.include_router(api_admin.router)
+    with TestClient(app) as test_client:
+        test_client.db = db
+        test_client.registry = registry
+        yield test_client
+
+
+def login(client, email="boss@example.com", password="admin-pass-1"):
+    response = client.post("/api/admin/login", json={"email": email, "password": password})
+    assert response.status_code == 200, response.text
+    return response.cookies.get("kd_session")
+
+
+def test_unauthenticated_is_rejected(client) -> None:
+    assert client.get("/api/admin/workspaces").status_code == 401
+    assert client.get("/api/admin/me").status_code == 401
+
+
+def test_login_me_logout(client) -> None:
+    response = client.post(
+        "/api/admin/login", json={"email": "boss@example.com", "password": "wrong-pass"}
+    )
+    assert response.status_code == 401
+
+    token = login(client)
+    assert token
+    me = client.get("/api/admin/me").json()
+    assert me["email"] == "boss@example.com"
+    assert me["role"] == "admin"
+
+    assert client.post("/api/admin/logout").status_code == 200
+    client.cookies.clear()
+    assert client.get("/api/admin/me").status_code == 401
+
+
+def test_bearer_header_authenticates(client) -> None:
+    """Bearer 头必须和 session cookie 等效。
+
+    回归用：``current_user`` 里的 ``authorization`` 曾经只是普通参数而不是
+    ``Header(...)``，FastAPI 永远不会填它，于是脚本集成一律 401，而浏览器
+    走 cookie 一切正常——这种"只在 API 客户端出现"的故障最难被发现。
+    """
+    token = client.post(
+        "/api/admin/login",
+        json={"email": "boss@example.com", "password": "admin-pass-1"},
+    ).json()["token"]
+    client.cookies.clear()  # 排除 cookie 干扰，只验证请求头这条路
+
+    header = {"Authorization": f"Bearer {token}"}
+    me = client.get("/api/admin/me", headers=header)
+    assert me.status_code == 200
+    assert me.json()["email"] == "boss@example.com"
+
+    created = client.post("/api/admin/workspaces", json={"name": "靠头建的库"}, headers=header)
+    assert created.status_code == 200
+
+    assert client.get("/api/admin/me", headers={"Authorization": "Bearer nonsense"}).status_code == 401
+    assert client.get("/api/admin/me", headers={"Authorization": "Basic abc"}).status_code == 401
+
+
+def test_member_cannot_create_workspace(client) -> None:
+    login(client, "staff@example.com", "member-pass-1")
+    response = client.post("/api/admin/workspaces", json={"name": "越权库"})
+    assert response.status_code == 403
+
+
+def test_member_cannot_delete_document(client) -> None:
+    """删文档是管理员的权限，成员只能提问。
+
+    回归用：``delete_doc`` 曾经写成 ``Depends(current_user)``，任何登录账号
+    都能删掉任何库里的文档。实测时一个 member 账号把演示库唯一那篇文档删了，
+    库里直接变空——而说明书 §6 写的是"上传删除文档"归管理员。
+    """
+    login(client)
+    ws_id = client.post("/api/admin/workspaces", json={"name": "删除权限库"}).json()["id"]
+    upload = client.post(
+        f"/api/admin/workspaces/{ws_id}/documents",
+        files={"file": ("制度.md", "仓库入库规定：供应商送货到达后，仓管员应在两个小时内完成清点并核对单据。".encode(), "text/markdown")},
+    )
+    assert upload.status_code == 200, upload.text
+    doc_id = upload.json()["id"]
+
+    client.cookies.clear()
+    login(client, "staff@example.com", "member-pass-1")
+    assert client.delete(f"/api/admin/documents/{doc_id}").status_code == 403
+
+    # 文档还在
+    client.cookies.clear()
+    login(client)
+    items = client.get(f"/api/admin/workspaces/{ws_id}/documents").json()["items"]
+    assert len(items) == 1
+
+
+def test_member_cannot_upload_document(client) -> None:
+    login(client)
+    ws_id = client.post("/api/admin/workspaces", json={"name": "上传权限库"}).json()["id"]
+
+    client.cookies.clear()
+    login(client, "staff@example.com", "member-pass-1")
+    response = client.post(
+        f"/api/admin/workspaces/{ws_id}/documents",
+        files={"file": ("越权.md", "仓库入库规定：成员账号不该能上传这份文档到任何知识库。".encode(), "text/markdown")},
+    )
+    assert response.status_code == 403
+
+
+def test_workspace_upload_and_stats(client) -> None:
+    login(client)
+    created = client.post(
+        "/api/admin/workspaces", json={"name": "研发知识库", "description": "内部文档"}
+    )
+    assert created.status_code == 200, created.text
+    ws_id = created.json()["id"]
+
+    content = "混合检索把向量相似度和词法相似度加权相加。\n\n重排只对候选集做二次排序，不改变召回。".encode()
+    upload = client.post(
+        f"/api/admin/workspaces/{ws_id}/documents",
+        files={"file": ("retrieval.md", content, "text/markdown")},
+    )
+    assert upload.status_code == 200, upload.text
+    body = upload.json()
+    assert body["chunks"] >= 1
+
+    listing = client.get(f"/api/admin/workspaces/{ws_id}/documents").json()
+    assert len(listing["items"]) == 1
+
+    workspaces = client.get("/api/admin/workspaces").json()["items"]
+    target = next(item for item in workspaces if item["id"] == ws_id)
+    assert target["documents"] == 1
+    assert target["chunks"] >= 1
+
+    deleted = client.delete(f"/api/admin/documents/{body['id']}")
+    assert deleted.status_code == 200
+    assert client.get(f"/api/admin/workspaces/{ws_id}/documents").json()["items"] == []
+
+
+def test_rejects_unsupported_and_empty_upload(client) -> None:
+    login(client)
+    ws_id = client.post("/api/admin/workspaces", json={"name": "边界库"}).json()["id"]
+
+    bad = client.post(
+        f"/api/admin/workspaces/{ws_id}/documents",
+        files={"file": ("image.png", b"\x89PNG\r\n\x1a\n", "image/png")},
+    )
+    assert bad.status_code == 415
+
+    short = client.post(
+        f"/api/admin/workspaces/{ws_id}/documents",
+        files={"file": ("t.md", "太短".encode(), "text/markdown")},
+    )
+    assert short.status_code == 422
+
+
+def test_member_management(client) -> None:
+    login(client)
+    created = client.post(
+        "/api/admin/users",
+        json={"email": "new@example.com", "password": "new-pass-123", "role": "member"},
+    )
+    assert created.status_code == 200, created.text
+    user_id = created.json()["id"]
+
+    duplicate = client.post(
+        "/api/admin/users",
+        json={"email": "new@example.com", "password": "new-pass-123", "role": "member"},
+    )
+    assert duplicate.status_code == 409
+
+    reset = client.post(f"/api/admin/users/{user_id}/password", json={"password": "reset-12345"})
+    assert reset.status_code == 200
+
+    assert client.delete(f"/api/admin/users/{user_id}").status_code == 200
+    assert client.delete("/api/admin/users/does-not-exist").status_code == 404
+
+
+def test_overview_and_audit(client) -> None:
+    login(client)
+    client.post("/api/admin/workspaces", json={"name": "计数库"})
+
+    overview = client.get("/api/admin/overview").json()
+    assert overview["workspaces"] >= 1
+    assert overview["users"] == 2
+    assert isinstance(overview["recent"], list)
+
+    audit = client.get("/api/admin/audit?limit=10").json()
+    assert audit["items"], "登录与建库都应留下审计记录"
+
+
+def test_backup_is_a_restorable_zip(client) -> None:
+    login(client)
+    ws_id = client.post("/api/admin/workspaces", json={"name": "备份库"}).json()["id"]
+    client.post(
+        f"/api/admin/workspaces/{ws_id}/documents",
+        files={"file": ("b.md", "备份需要包含这份内容。".encode() * 3, "text/markdown")},
+    )
+
+    response = client.get("/api/admin/backup")
+    assert response.status_code == 200
+    archive = zipfile.ZipFile(io.BytesIO(response.content))
+    names = archive.namelist()
+    assert "knowledge_desk.db" in names
+    assert "manifest.json" in names
+
+    payload = archive.read("knowledge_desk.db")
+    with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as handle:
+        handle.write(payload)
+        path = handle.name
+    restored = Database(path)
+    assert restored.query_one("SELECT COUNT(*) AS n FROM documents")["n"] == 1
+
+
+def test_upload_same_name_replaces_old(client) -> None:
+    """改了制度重新上传，库里应该只有一篇，而不是新旧两份并排。"""
+    login(client)
+    ws = client.post("/api/admin/workspaces", json={"name": "制度库"}).json()
+
+    def upload(text: str):
+        return client.post(
+            f"/api/admin/workspaces/{ws['id']}/documents",
+            files={"file": ("考勤规定.md", text.encode("utf-8"), "text/markdown")},
+        )
+
+    first = upload("第一条 上班时间为早上九点整，迟到扣半天工资。\n\n第二条 每周五下午开例会。")
+    assert first.status_code == 200, first.text
+    old_id = first.json()["id"]
+
+    second = upload("第一条 上班时间改为早上八点半，迟到扣一天工资。\n\n第二条 每周四下午开例会。")
+    assert second.status_code == 200, second.text
+    assert second.json()["id"] != old_id
+
+    store = client.registry.get(ws["id"])
+    assert [d.title for d in store.list_documents()] == ["考勤规定"]
+    assert any("八点半" in chunk.text for chunk, _ in store.search("八点半", top_k=5))
+    # 旧版本必须真的删掉，否则问「几点上班」可能命中改之前的条款。
+    assert not any("九点整" in chunk.text for chunk, _ in store.search("九点整", top_k=5))

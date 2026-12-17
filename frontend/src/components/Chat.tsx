@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ChatMode, Message } from "../lib/types";
+import type { ChatMode, Message, TaskAction } from "../lib/types";
 import MessageBubble from "./MessageBubble";
 
 type Props = {
@@ -10,6 +10,10 @@ type Props = {
   onModeChange: (mode: ChatMode) => void;
   onSend: (text: string) => void;
   onStop: () => void;
+  onTaskAction: (messageId: string, taskId: string, action: TaskAction) => void;
+  // 空库时不摆示例问题：那三条是讲 RAG 技术的，客户点了只会得到拒答，
+  // 看起来像系统坏了。先等人上传东西。
+  hasDocuments?: boolean;
 };
 
 const EXAMPLES: Record<ChatMode, string[]> = {
@@ -28,18 +32,25 @@ const EXAMPLES: Record<ChatMode, string[]> = {
     "文档切分为什么要按结构切",
     "Kubernetes 的 Pod 怎么调度",
   ],
+  task: [
+    "知识库里有多少文档和片段？",
+    "记一条笔记：验证人工审批与断点续跑",
+    "12*8+3 等于多少",
+  ],
 };
 
 const MODE_HINT: Record<ChatMode, string> = {
   fast: "单轮检索：召回 → 重排 → 生成",
   agent: "先规划，再调工具，最后生成",
   team: "四角色：检索 → 分析 → 写作 → 校验",
+  task: "持久任务：步骤落库，写操作需审批，中断可恢复",
 };
 
 const MODE_LABEL: Record<ChatMode, string> = {
   fast: "快速问答",
   agent: "Agent 模式",
   team: "多角色",
+  task: "任务模式",
 };
 
 export default function Chat({
@@ -50,6 +61,8 @@ export default function Chat({
   onModeChange,
   onSend,
   onStop,
+  onTaskAction,
+  hasDocuments,
 }: Props) {
   const [draft, setDraft] = useState("");
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -99,7 +112,14 @@ export default function Chat({
               </div>
 
               <div className="mx-auto mt-6 flex w-full max-w-xl flex-col items-center gap-2">
-                {EXAMPLES[mode].map((example) => (
+                {hasDocuments === false && (
+                  <p className="rounded-xl border border-dashed border-slate-200 bg-white px-4 py-3 text-center text-[12px] leading-5 text-ink-400">
+                    这个知识库还是空的。先在左侧上传一份文档，再回这里提问。
+                    <br />
+                    问得越具体越好，比如「保证金怎么算」「审批要几个工作日」。
+                  </p>
+                )}
+                {(hasDocuments === false ? [] : EXAMPLES[mode]).map((example) => (
                   <button
                     key={example}
                     type="button"
@@ -114,7 +134,11 @@ export default function Chat({
           )}
 
           {messages.map((message) => (
-            <MessageBubble key={message.id} message={message} />
+            <MessageBubble
+              key={message.id}
+              message={message}
+              onTaskAction={onTaskAction}
+            />
           ))}
           <div ref={bottomRef} />
         </div>
@@ -123,7 +147,7 @@ export default function Chat({
       <div className="border-t border-slate-200/70 bg-white/80 px-6 py-3 backdrop-blur">
         <div className="mx-auto max-w-4xl">
           <div className="mb-1.5 flex items-center gap-1.5">
-            {(["fast", "agent", "team"] as ChatMode[]).map((item) => (
+            {(["fast", "agent", "team", "task"] as ChatMode[]).map((item) => (
               <button
                 key={item}
                 type="button"

@@ -37,6 +37,10 @@ class Tool:
     description: str
     args: Dict[str, str]
     run: Callable[..., ToolResult]
+    # 写操作不能由 Agent 自己拍板：runtime 看到 requires_approval 会暂停任务，
+    # 等人工 approve() 后再继续。只读工具默认允许自动重试一次（幂等）。
+    requires_approval: bool = False
+    max_retries: int = 0
 
 
 # --------------------------------------------------------------------- calc
@@ -129,6 +133,7 @@ def make_search_tool(store: KnowledgeStore) -> Tool:
         description="在知识库里做混合检索，返回与问题最相关的片段",
         args={"query": "检索词，尽量保留原问题里的关键名词", "top_k": "返回片段数，默认 4"},
         run=run,
+        max_retries=1,
     )
 
 
@@ -159,6 +164,7 @@ def make_stats_tool(store: KnowledgeStore) -> Tool:
         description="查看知识库规模：文档数、片段数、当前向量方式、文档标题",
         args={},
         run=run,
+        max_retries=1,
     )
 
 
@@ -182,6 +188,37 @@ def make_sources_tool(store: KnowledgeStore) -> Tool:
         description="列出知识库里有哪些文档及其来源",
         args={"limit": "最多返回几篇，默认 10"},
         run=run,
+        max_retries=1,
+    )
+
+
+def make_save_note_tool(save_callback: Callable[[str], str]) -> Tool:
+    """写工具：保存一条知识库笔记，必须人工确认后才能执行。
+
+    回调返回笔记 id。把幂等键放在回调实现里（内容 + task + workspace 的哈希），
+    即使进程在「工具已执行、步骤状态还没落库」之间崩溃，恢复后也不会写两条。
+    """
+    def run(content: str = "") -> ToolResult:
+        started = time.perf_counter()
+        text = (content or "").strip()
+        if not text:
+            raise ToolError("笔记内容为空")
+        if len(text) > 1000:
+            raise ToolError("笔记内容超过 1000 字")
+        note_id = save_callback(text)
+        return ToolResult(
+            summary=f"已保存笔记 {note_id}",
+            payload={"note_id": note_id, "chars": len(text)},
+            elapsed_ms=int((time.perf_counter() - started) * 1000),
+        )
+
+    return Tool(
+        name="save_note",
+        description="把一段内容保存为知识库笔记（写操作，执行前需要人工确认）",
+        args={"content": "要保存的笔记内容，最多 1000 字"},
+        run=run,
+        requires_approval=True,
+        max_retries=0,
     )
 
 
@@ -195,6 +232,7 @@ def build_registry(store: KnowledgeStore) -> Dict[str, Tool]:
             description="计算算式，用于百分比、求和、差值这类问题",
             args={"expression": "只含数字和 + - * / % ** 的表达式"},
             run=calc,
+            max_retries=1,
         ),
     )
     return {tool.name: tool for tool in tools}

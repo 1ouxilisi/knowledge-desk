@@ -28,7 +28,7 @@ from ..rerank import cross_score
 from ..store import KnowledgeStore
 from . import loop as agent_loop
 
-TOOL_TITLES = ("计算结果", "知识库统计", "文档清单")
+TOOL_TITLES = ("计算结果", "知识库统计", "文档清单", "已保存笔记")
 _CITATION = re.compile(r"\[(\d+)\]")
 
 

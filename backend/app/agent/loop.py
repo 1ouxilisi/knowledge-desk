@@ -72,6 +72,8 @@ def _result_to_contexts(tool: str, result: ToolResult) -> List[Dict[str, Any]]:
         return [{"title": "文档清单", "text": "\n".join(rows)}]
     if tool == "calc":
         return [{"title": "计算结果", "text": result.summary}]
+    if tool == "save_note":
+        return [{"title": "已保存笔记", "text": result.summary}]
     return [{"title": tool, "text": result.summary}]
 
 
