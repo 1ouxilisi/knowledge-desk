@@ -313,6 +313,20 @@ class AgentTaskStore:
         )
         return [dict(row) for row in rows]
 
+    def delete_note(self, note_id: str, workspace_id: str) -> bool:
+        """Delete one note inside its workspace; tasks and audit events stay."""
+        row = self.db.query_one(
+            "SELECT id FROM agent_notes WHERE id=? AND workspace_id=?",
+            (note_id, workspace_id),
+        )
+        if row is None:
+            return False
+        self.db.execute(
+            "DELETE FROM agent_notes WHERE id=? AND workspace_id=?",
+            (note_id, workspace_id),
+        )
+        return True
+
 
 class TaskRuntime:
     """Execute a plan step by step, checkpointing after every transition."""

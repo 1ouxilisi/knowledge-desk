@@ -136,6 +136,15 @@ export const api = {
     const suffix = params.toString();
     return request<{ items: AgentNote[] }>(`/api/agent/notes${suffix ? `?${suffix}` : ""}`);
   },
+  deleteAgentNote: (noteId: string, workspace?: string) => {
+    const params = new URLSearchParams();
+    if (workspace) params.set("workspace", workspace);
+    const suffix = params.toString();
+    return request<{ deleted: string }>(
+      `/api/agent/notes/${noteId}${suffix ? `?${suffix}` : ""}`,
+      { method: "DELETE" }
+    );
+  },
   createAgentTask: (payload: {
     message: string;
     history?: Array<{ role: string; content: string }>;

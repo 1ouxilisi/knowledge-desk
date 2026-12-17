@@ -480,3 +480,37 @@ def test_task_report_api_returns_markdown_attachment() -> None:
     assert "接口审批通过" in response.text
     assert "## 审计时间线" in response.text
     assert client.get("/api/agent/tasks/not-a-task/report").status_code == 404
+
+
+def test_note_deletion_respects_workspace_and_keeps_task_audit(tmp_path) -> None:
+    _db, store, kb, runtime = _runtime(tmp_path)
+    saved = runtime.create(kb, "记一条笔记：可删除的笔记")
+    assert runtime.approve(saved["task_id"], kb, approved=True)["status"] == "completed"
+    note = store.list_notes("")[0]
+    assert store.delete_note(note["id"], "another-workspace") is False
+    assert len(store.list_notes("")) == 1
+    assert store.delete_note(note["id"], "") is True
+    assert store.list_notes("") == []
+    assert store.delete_note(note["id"], "") is False
+    assert store.get(saved["task_id"])["status"] == "completed"
+    assert [e["event"] for e in store.events(saved["task_id"])][-1] == "completed"
+
+    client = TestClient(app)
+    created = client.post(
+        "/api/agent/tasks", json={"message": "记一条笔记：接口删除笔记"}
+    ).json()
+    approved = client.post(
+        f"/api/agent/tasks/{created['task_id']}/approve",
+        json={"approved": True},
+    )
+    assert approved.status_code == 200
+    notes = client.get("/api/agent/notes").json()["items"]
+    target = next(n for n in notes if n["content"] == "接口删除笔记")
+    assert client.delete(f"/api/agent/notes/{target['id']}?workspace=wrong").status_code == 404
+    deleted = client.delete(f"/api/agent/notes/{target['id']}")
+    assert deleted.status_code == 200
+    assert deleted.json()["deleted"] == target["id"]
+    remaining_ids = {n["id"] for n in client.get("/api/agent/notes").json()["items"]}
+    assert target["id"] not in remaining_ids
+    assert client.delete(f"/api/agent/notes/{target['id']}").status_code == 404
+    assert client.get(f"/api/agent/tasks/{created['task_id']}").status_code == 200

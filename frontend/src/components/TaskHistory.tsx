@@ -6,6 +6,7 @@ type Props = {
   notes: AgentNote[];
   onOpen: (taskId: string) => void;
   onDelete: (taskId: string) => void;
+  onDeleteNote: (noteId: string) => void;
   onRefresh: () => void;
 };
 
@@ -34,7 +35,7 @@ function formatTime(seconds: number): string {
   });
 }
 
-export default function TaskHistory({ items, notes, onOpen, onDelete, onRefresh }: Props) {
+export default function TaskHistory({ items, notes, onOpen, onDelete, onDeleteNote, onRefresh }: Props) {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   if (items.length === 0 && notes.length === 0) return null;
@@ -144,6 +145,14 @@ export default function TaskHistory({ items, notes, onOpen, onDelete, onRefresh 
                 <div className="mt-1 flex items-center gap-2 font-mono text-[9px] text-ink-300">
                   <span>{note.id}</span>
                   <span className="ml-auto">{formatTime(note.created_at)}</span>
+                  <button
+                    type="button"
+                    aria-label={`删除笔记 ${note.id}`}
+                    onClick={() => onDeleteNote(note.id)}
+                    className="text-[10px] text-ink-300 transition-colors hover:text-red-500"
+                  >
+                    删除
+                  </button>
                 </div>
               </div>
             ))}

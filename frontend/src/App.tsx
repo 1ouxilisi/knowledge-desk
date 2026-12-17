@@ -248,6 +248,18 @@ export default function App() {
     [messages, patch]
   );
 
+  const deleteNote = useCallback(async (noteId: string) => {
+    if (!window.confirm("删除这条笔记？此操作不可恢复。")) return;
+    try {
+      const workspace = authMode === "ready" ? workspaceId ?? undefined : undefined;
+      await api.deleteAgentNote(noteId, workspace);
+      setNotes((prev) => prev.filter((note) => note.id !== noteId));
+    } catch {
+      /* stale or already deleted: refresh will reconcile */
+      void refreshTasks();
+    }
+  }, [authMode, workspaceId, refreshTasks]);
+
   const deleteTask = useCallback(async (taskId: string) => {
     if (!window.confirm("删除这条任务记录？已保存的笔记会保留。")) return;
     try {
@@ -529,6 +541,7 @@ export default function App() {
             notes={notes}
             onOpenTask={openTask}
             onDeleteTask={deleteTask}
+            onDeleteNote={deleteNote}
             onRefreshTasks={refreshTasks}
             hasDocuments={authMode === "ready" ? docs.length > 0 : undefined}
           />

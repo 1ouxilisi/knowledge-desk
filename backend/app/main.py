@@ -894,6 +894,14 @@ def list_agent_notes(workspace: Optional[str] = None) -> Dict[str, Any]:
     return {"items": TASK_STORE.list_notes(workspace or _default_workspace_id)}
 
 
+@app.delete("/api/agent/notes/{note_id}")
+def delete_agent_note(note_id: str, workspace: Optional[str] = None) -> Dict[str, Any]:
+    """Remove one saved note without touching the task or its audit trail."""
+    if not TASK_STORE.delete_note(note_id, workspace or _default_workspace_id):
+        raise HTTPException(404, "笔记不存在")
+    return {"deleted": note_id}
+
+
 # ------------------------------------------------------------- admin routes
 
 if not EPHEMERAL and _database is not None and _store_registry is not None:
