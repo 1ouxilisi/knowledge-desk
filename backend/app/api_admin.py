@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from . import auth as auth_mod
 from . import quota as quota_mod
+from .audit_report import render_audit_csv
 from .config import settings
 from .db import Database
 from .ingest import UnsupportedFile, parse_upload
@@ -443,17 +444,97 @@ def overview(user: auth_mod.User = Depends(current_user)) -> Dict[str, Any]:
     }
 
 
+def _audit_filter(
+    q: Optional[str],
+    action: Optional[str],
+    since: Optional[float],
+    until: Optional[float],
+) -> tuple[str, list[Any]]:
+    clauses: List[str] = []
+    params: List[Any] = []
+    if action:
+        clauses.append("action = ?")
+        params.append(action.strip())
+    if q and q.strip():
+        escaped = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
+        clauses.append(
+            "(action LIKE ? ESCAPE '\\' OR target LIKE ? ESCAPE '\\' "
+            "OR detail LIKE ? ESCAPE '\\' OR COALESCE(user_id,'') LIKE ? ESCAPE '\\')"
+        )
+        params.extend([pattern, pattern, pattern, pattern])
+    if since is not None:
+        clauses.append("at >= ?")
+        params.append(float(since))
+    if until is not None:
+        clauses.append("at <= ?")
+        params.append(float(until))
+    return (" WHERE " + " AND ".join(clauses) if clauses else ""), params
+
+
 @router.get("/audit")
 def audit_log(
-    limit: int = 100, user: auth_mod.User = Depends(require_admin)
+    limit: int = 100,
+    offset: int = 0,
+    q: Optional[str] = None,
+    action: Optional[str] = None,
+    since: Optional[float] = None,
+    until: Optional[float] = None,
+    user: auth_mod.User = Depends(require_admin),
 ) -> Dict[str, Any]:
     st = state()
     limit = max(1, min(limit, 500))
-    rows = st.db.query(
-        "SELECT at, user_id, action, target, detail FROM audit_log ORDER BY at DESC LIMIT ?",
-        (limit,),
+    offset = max(0, min(offset, 100000))
+    where, params = _audit_filter(q, action, since, until)
+    total_row = st.db.query_one(
+        f"SELECT COUNT(*) AS n FROM audit_log{where}", tuple(params)
     )
-    return {"items": [dict(r) for r in rows]}
+    rows = st.db.query(
+        f"SELECT at, user_id, action, target, detail FROM audit_log{where} "
+        "ORDER BY at DESC, id DESC LIMIT ? OFFSET ?",
+        tuple([*params, limit, offset]),
+    )
+    actions = [
+        r["action"] for r in st.db.query("SELECT DISTINCT action FROM audit_log ORDER BY action")
+    ]
+    return {
+        "items": [dict(r) for r in rows],
+        "total": int(total_row["n"]) if total_row else 0,
+        "limit": limit,
+        "offset": offset,
+        "actions": actions,
+    }
+
+
+@router.get("/audit/export.csv")
+def export_audit_csv(
+    q: Optional[str] = None,
+    action: Optional[str] = None,
+    since: Optional[float] = None,
+    until: Optional[float] = None,
+    user: auth_mod.User = Depends(require_admin),
+) -> Response:
+    st = state()
+    where, params = _audit_filter(q, action, since, until)
+    total_row = st.db.query_one(
+        f"SELECT COUNT(*) AS n FROM audit_log{where}", tuple(params)
+    )
+    total = int(total_row["n"]) if total_row else 0
+    rows = st.db.query(
+        f"SELECT at, user_id, action, target, detail FROM audit_log{where} "
+        "ORDER BY at DESC, id DESC LIMIT 5000",
+        tuple(params),
+    )
+    stamp = time.strftime("%Y%m%d-%H%M")
+    return Response(
+        content="\ufeff" + render_audit_csv([dict(r) for r in rows]),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="audit-{stamp}.csv"',
+            "X-Audit-Count": str(len(rows)),
+            "X-Audit-Truncated": "true" if total > len(rows) else "false",
+        },
+    )
 
 
 # ----------------------------------------------------------------- backup

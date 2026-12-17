@@ -151,7 +151,31 @@ export const api = {
       users: number;
       recent: AuditEntry[];
     }>("/api/admin/overview"),
-  audit: (limit = 100) => request<{ items: AuditEntry[] }>(`/api/admin/audit?limit=${limit}`),
+  audit: (
+    limit = 100,
+    filters?: { q?: string; action?: string; offset?: number }
+  ) => {
+    const params = new URLSearchParams({
+      limit: String(limit),
+      offset: String(filters?.offset ?? 0),
+    });
+    if (filters?.q?.trim()) params.set("q", filters.q.trim());
+    if (filters?.action) params.set("action", filters.action);
+    return request<{
+      items: AuditEntry[];
+      total: number;
+      limit: number;
+      offset: number;
+      actions: string[];
+    }>(`/api/admin/audit?${params.toString()}`);
+  },
+  auditExportUrl: (filters?: { q?: string; action?: string }) => {
+    const params = new URLSearchParams();
+    if (filters?.q?.trim()) params.set("q", filters.q.trim());
+    if (filters?.action) params.set("action", filters.action);
+    const suffix = params.toString();
+    return `/api/admin/audit/export.csv${suffix ? `?${suffix}` : ""}`;
+  },
 
   // Durable agent tasks (Agent 3.0)
   listAgentTasks: (

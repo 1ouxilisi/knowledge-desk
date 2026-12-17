@@ -39,6 +39,11 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
   const [tab, setTab] = useState<(typeof TABS)[number]>("成员");
   const [members, setMembers] = useState<Member[]>([]);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
+  const [auditTotal, setAuditTotal] = useState(0);
+  const [auditActions, setAuditActions] = useState<string[]>([]);
+  const [auditQuery, setAuditQuery] = useState("");
+  const [auditAction, setAuditAction] = useState("");
+  const [auditOffset, setAuditOffset] = useState(0);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [workspaceAccess, setWorkspaceAccess] = useState<Record<string, string[]>>({});
   const [myQuota, setMyQuota] = useState<QuotaSnapshot | null>(null);
@@ -65,6 +70,9 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
         ]);
         setMembers(m.items);
         setAudit(a.items);
+        setAuditTotal(a.total);
+        setAuditActions(a.actions);
+        setAuditOffset(0);
         setWorkspaces(w.items);
         setQuotaItems(Object.fromEntries(q.items.map((item) => [item.user_id, item])));
         setQuotaLimit(q.limit);
@@ -85,6 +93,22 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  async function loadAudit(offset: number) {
+    try {
+      const result = await api.audit(150, {
+        q: auditQuery,
+        action: auditAction,
+        offset,
+      });
+      setAudit(result.items);
+      setAuditTotal(result.total);
+      setAuditActions(result.actions);
+      setAuditOffset(offset);
+    } catch (error) {
+      setNote({ kind: "err", text: (error as Error).message });
+    }
+  }
 
   async function addMember() {
     if (!email.trim() || password.length < 8) {
@@ -347,28 +371,95 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
           )}
 
           {tab === "审计" && (
-            <div>
+            <div className="space-y-3">
               {!isAdmin && <p className="text-[11px] text-ink-400">仅管理员可查看审计日志。</p>}
               {isAdmin && (
-                <ul className="space-y-1">
-                  {audit.map((entry, index) => (
-                    <li key={`${entry.at}-${index}`} className="flex gap-2 text-[11px]">
-                      <span className="shrink-0 font-mono text-[10px] text-ink-300">
-                        {new Date(entry.at * 1000).toLocaleString("zh-CN", {
-                          month: "2-digit",
-                          day: "2-digit",
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                      </span>
-                      <span className="shrink-0 text-ink-600">
-                        {ACTION_LABEL[entry.action] ?? entry.action}
-                      </span>
-                      <span className="min-w-0 truncate text-ink-400">{entry.target}</span>
-                    </li>
-                  ))}
-                  {audit.length === 0 && <p className="text-[11px] text-ink-300">暂无记录。</p>}
-                </ul>
+                <>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      value={auditQuery}
+                      onChange={(event) => setAuditQuery(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") void loadAudit(0);
+                      }}
+                      placeholder="搜索动作 / 对象 / 详情"
+                      className="min-w-[160px] flex-1 rounded border border-slate-200 px-2 py-1.5 text-[11px] outline-none focus:border-accent-400"
+                    />
+                    <select
+                      value={auditAction}
+                      onChange={(event) => setAuditAction(event.target.value)}
+                      className="max-w-[150px] rounded border border-slate-200 px-2 py-1.5 text-[11px]"
+                    >
+                      <option value="">全部动作</option>
+                      {auditActions.map((action) => (
+                        <option key={action} value={action}>
+                          {ACTION_LABEL[action] ?? action}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => void loadAudit(0)}
+                      className="rounded bg-ink-900 px-3 py-1.5 text-[11px] text-white"
+                    >
+                      筛选
+                    </button>
+                    <a
+                      href={api.auditExportUrl({ q: auditQuery, action: auditAction })}
+                      className="rounded border border-slate-200 px-3 py-1.5 text-[11px] text-ink-600 hover:bg-slate-50"
+                    >
+                      导出 CSV
+                    </a>
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] text-ink-400">
+                    <span>
+                      共 {auditTotal} 条
+                      {audit.length > 0
+                        ? `，当前显示第 ${auditOffset + 1}–${auditOffset + audit.length} 条`
+                        : ""}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={auditOffset <= 0}
+                        onClick={() => void loadAudit(Math.max(0, auditOffset - 150))}
+                        className="rounded border border-slate-200 px-2 py-0.5 disabled:opacity-40"
+                      >
+                        上一页
+                      </button>
+                      <button
+                        type="button"
+                        disabled={auditOffset + 150 >= auditTotal}
+                        onClick={() => void loadAudit(auditOffset + 150)}
+                        className="rounded border border-slate-200 px-2 py-0.5 disabled:opacity-40"
+                      >
+                        下一页
+                      </button>
+                    </div>
+                  </div>
+                  <ul className="space-y-1">
+                    {audit.map((entry, index) => (
+                      <li key={`${entry.at}-${index}`} className="flex gap-2 text-[11px]">
+                        <span className="shrink-0 font-mono text-[10px] text-ink-300">
+                          {new Date(entry.at * 1000).toLocaleString("zh-CN", {
+                            month: "2-digit",
+                            day: "2-digit",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </span>
+                        <span className="shrink-0 text-ink-600">
+                          {ACTION_LABEL[entry.action] ?? entry.action}
+                        </span>
+                        <span className="min-w-0 truncate text-ink-400">
+                          {entry.target}
+                          {entry.detail ? ` · ${entry.detail}` : ""}
+                        </span>
+                      </li>
+                    ))}
+                    {audit.length === 0 && <p className="text-[11px] text-ink-300">暂无记录。</p>}
+                  </ul>
+                </>
               )}
             </div>
           )}

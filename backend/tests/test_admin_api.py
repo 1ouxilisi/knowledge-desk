@@ -372,3 +372,51 @@ def test_admin_quota_overview_and_self_snapshot(client, monkeypatch) -> None:
     client.cookies.clear()
     login(client, "staff@example.com", "member-pass-1")
     assert client.get("/api/admin/quota").status_code == 403
+
+
+def test_audit_filter_pagination_and_csv_export(client) -> None:
+    import csv
+    import io
+
+    login(client)
+    client.post("/api/admin/workspaces", json={"name": "审计筛选库"})
+    client.db.audit(None, "formula.test", "审计筛选库", "=1+1")
+
+    filtered = client.get("/api/admin/audit", params={"action": "workspace.create"}).json()
+    assert filtered["total"] >= 1
+    assert all(item["action"] == "workspace.create" for item in filtered["items"])
+    assert "workspace.create" in filtered["actions"]
+    assert filtered["limit"] == 100 and filtered["offset"] == 0
+
+    searched = client.get("/api/admin/audit", params={"q": "审计筛选库"}).json()
+    assert searched["total"] >= 2
+    assert all(
+        "审计筛选库" in f"{item['target']} {item['detail']}" for item in searched["items"]
+    )
+
+    page1 = client.get("/api/admin/audit", params={"limit": 1, "offset": 0}).json()
+    page2 = client.get("/api/admin/audit", params={"limit": 1, "offset": 1}).json()
+    assert len(page1["items"]) == 1 and len(page2["items"]) == 1
+    assert page1["total"] == page2["total"] >= 2
+    assert page1["items"][0] != page2["items"][0]
+
+    exported = client.get("/api/admin/audit/export.csv", params={"q": "formula.test"})
+    assert exported.status_code == 200
+    assert exported.headers["content-type"].startswith("text/csv")
+    assert exported.headers["x-audit-count"] == "1"
+    assert exported.headers["x-audit-truncated"] == "false"
+    assert exported.text.startswith("\ufeff")
+    rows = list(csv.reader(io.StringIO(exported.text.lstrip("\ufeff"))))
+    assert rows[0] == ["at", "user_id", "action", "target", "detail"]
+    assert rows[1][2] == "formula.test"
+    assert rows[1][4] == "'=1+1", "CSV export must neutralize formula prefixes"
+
+    by_action = client.get("/api/admin/audit/export.csv", params={"action": "workspace.create"})
+    rows = list(csv.reader(io.StringIO(by_action.text.lstrip("\ufeff"))))
+    assert len(rows) >= 2 and all(row[2] == "workspace.create" for row in rows[1:])
+
+
+def test_audit_endpoints_require_admin(client) -> None:
+    login(client, "staff@example.com", "member-pass-1")
+    assert client.get("/api/admin/audit").status_code == 403
+    assert client.get("/api/admin/audit/export.csv").status_code == 403
