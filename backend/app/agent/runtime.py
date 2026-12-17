@@ -107,16 +107,17 @@ class AgentTaskStore:
         generation_question: str,
         planner: str,
         steps: List[Step],
+        request_id: str = "",
     ) -> None:
         now = _now()
         with self.db.connect() as conn:
             conn.execute(
                 "INSERT INTO agent_tasks("
-                "id, workspace_id, question, generation_question, planner, status, stopped, "
+                "id, workspace_id, request_id, question, generation_question, planner, status, stopped, "
                 "answer, contexts_json, pending_index, error, created_at, updated_at"
-                ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
-                    task_id, workspace_id, question, generation_question, planner,
+                    task_id, workspace_id, request_id, question, generation_question, planner,
                     "running", "", "", "[]", 0, "", now, now,
                 ),
             )
@@ -157,6 +158,7 @@ class AgentTaskStore:
         return {
             "task_id": task["id"],
             "workspace": task["workspace_id"],
+            "request_id": task["request_id"],
             "question": task["question"],
             "planner": task["planner"],
             "status": task["status"],
@@ -199,6 +201,15 @@ class AgentTaskStore:
             }
             for row in rows
         ]
+
+    def find_by_request_id(self, workspace_id: str, request_id: str) -> Optional[str]:
+        if not request_id:
+            return None
+        row = self.db.query_one(
+            "SELECT id FROM agent_tasks WHERE workspace_id=? AND request_id=? LIMIT 1",
+            (workspace_id, request_id),
+        )
+        return str(row["id"]) if row is not None else None
 
     def generation_question(self, task_id: str) -> str:
         row = self.db.query_one(
@@ -256,6 +267,7 @@ class TaskRuntime:
         self.provider = provider
         self._locks_guard = threading.Lock()
         self._locks: Dict[str, threading.RLock] = {}
+        self._create_lock = threading.Lock()
 
     def _lock_for(self, task_id: str) -> threading.RLock:
         with self._locks_guard:
@@ -280,19 +292,25 @@ class TaskRuntime:
         question: str,
         workspace_id: str = "",
         generation_question: str = "",
+        request_id: str = "",
     ) -> Dict[str, Any]:
         question = (question or "").strip()
         if not question:
             raise TaskError("问题不能为空")
-        task_id = uuid.uuid4().hex[:16]
-        tools = self._tools(kb, task_id, workspace_id)
-        steps, planner_name = plan(self.provider, question, tools)
-        with self._lock_for(task_id):
-            self.store.create(
-                task_id, workspace_id, question,
-                generation_question or question, planner_name, steps,
-            )
-            return self._advance_locked(task_id, kb)
+        with self._create_lock:
+            existing_id = self.store.find_by_request_id(workspace_id, request_id)
+            if existing_id is not None:
+                return self.store.get(existing_id)  # type: ignore[return-value]
+            task_id = uuid.uuid4().hex[:16]
+            tools = self._tools(kb, task_id, workspace_id)
+            steps, planner_name = plan(self.provider, question, tools)
+            with self._lock_for(task_id):
+                self.store.create(
+                    task_id, workspace_id, question,
+                    generation_question or question, planner_name, steps,
+                    request_id=request_id,
+                )
+                return self._advance_locked(task_id, kb)
 
     # ------------------------------------------------------------- resume
 

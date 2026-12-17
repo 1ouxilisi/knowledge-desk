@@ -128,6 +128,7 @@ export const api = {
     message: string;
     history?: Array<{ role: string; content: string }>;
     workspace?: string;
+    request_id?: string;
   }) =>
     request<AgentTask>("/api/agent/tasks", {
       method: "POST",

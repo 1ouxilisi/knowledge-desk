@@ -85,6 +85,7 @@ export type AgentTaskContext = {
 export type AgentTask = {
   task_id: string;
   workspace: string;
+  request_id?: string;
   question: string;
   planner: string;
   status: TaskStatus;

@@ -299,7 +299,7 @@ curl -s localhost:8100/api/agent/notes
 | 多步规划 / 多 Agent 编排 | `planner.py` LLM/规则双规划；`team.py` 检索/分析/写作/校验四角色；`runtime.py` 逐步 checkpoint 恢复 |
 | 记忆 / 状态管理 / 断点续跑 | `agent_tasks` + `agent_steps` 表；步骤级状态、参数、尝试次数、上下文持久化；`approve` / `resume` 从待办步骤继续，不重跑已完成步骤 |
 | 工具安全 / 人工确认 | `Tool.requires_approval`；写操作在未获批前不执行；拒绝直接 `approval_rejected` 取消 |
-| 容错 / 幂等 | 只读工具瞬时异常重试 1 次；`ToolError` 快速失败；写工具用 `workspace + task + content` 哈希做主键，崩溃恢复不重复写；`/api/chat` 与 `/api/agent` 另有 `request_id` 重放 |
+| 容错 / 幂等 | 只读工具瞬时异常重试 1 次；`ToolError` 快速失败；写工具用 `workspace + task + content` 哈希做主键，崩溃恢复不重复写；任务创建按 `workspace + request_id` 幂等；`/api/chat` 与 `/api/agent` 另有 `request_id` 重放 |
 | 评估与可观测 | `steps[]` 返回每次尝试状态/耗时；`/api/metrics` 增加 `agent_tasks` 分状态计数；`tests/test_agent_tasks.py` 锁定审批、恢复、重试、幂等 |
 
 **边界**：当前 runtime 是单进程 + SQLite 串行状态机，不是分布式任务队列；多副本仍需要外置数据库与分布式锁（与 v2 的已知限制一致）。它解决的是「单机交付里，人机协作和进程重启不丢任务」，不是「无限并行的多 Agent 自治」。
@@ -441,7 +441,7 @@ docker run -p 8100:8100 -e RAG_API_KEY=sk-xxx knowledge-desk
 - `DELETE /api/documents/{id}` — 删除并重建索引
 - `POST /api/chat` — SSE 流式问答
 - `POST /api/agent` — SSE 流式问答，生成前先规划并调用工具（单次、无状态）
-- `POST /api/agent/tasks` — 创建可恢复 Agent 任务；只读步骤直接执行，写操作停在 `awaiting_approval`
+- `POST /api/agent/tasks` — 创建可恢复 Agent 任务；只读步骤直接执行，写操作停在 `awaiting_approval`；可选 `request_id` 做幂等创建
 - `GET /api/agent/tasks?limit=20` — 最近任务列表（可按 `workspace` 过滤），按更新时间倒序
 - `GET /api/agent/tasks/{id}` — 查询任务状态、计划、步骤、证据与答案
 - `POST /api/agent/tasks/{id}/approve` — 批准/拒绝待确认步骤并续跑（body `{"approved": true}`）
@@ -464,10 +464,10 @@ MCP 不是 HTTP 端点：`cd backend && python3 -m app.mcp_server` 起一个 std
 ## 测试
 
 ```bash
-cd backend && pip install -r requirements.txt pytest httpx && python -m pytest tests -q   # 107 passed
+cd backend && pip install -r requirements.txt pytest httpx && python -m pytest tests -q   # 108 passed
 ```
 
-覆盖：切分边界、超长段硬切、短文本整段、索引进出、空文档报错、健康与状态、种子块与条目一一对齐、**可恢复任务**（7 条：只读任务完成并落库、写工具审批前不执行、批准后恢复且不重跑已完成步骤、拒绝不写入、瞬时异常重试一次、笔记写入幂等、API 审批/取消/404/409 全链路）、**持久化**（12 条：写入后重启仍在、零分块文档被 reconcile 清掉、向量 BLOB 往返精度、备份快照一致）、**升级迁移**（4 条：旧库自动补列且数据保留、结构版本写回、全新库与升级库结构一致、重复打开幂等）、**账号与权限**（8 条：登录/登出/会话过期、成员越权建库 403、不能删最后一个管理员、改密后旧会话失效）、**条款级抽取**（10 条：覆盖率区分可答与不可答、双问题合并、句尾不重复加句号）、SSE 事件顺序、同名 `request_id` 的流重放、无 `request_id` 时不缓存、上传删除、非法类型 415；拒答：低覆盖率返回统一拒答、工具结果不带分数不误判、阈值本身锁定；Agent 侧：`calc` 拒绝非算式输入、意图路由不瞎猜算术、重复调用被中断、全部工具失败退回收敛、未知工具不抛异常、来源意图的模式化匹配、`/api/agent` 事件顺序；MCP 侧：`initialize` 协议版本、四个工具的 JSON Schema、`tools/call` 走通一个真实工具、未知方法返回 -32601；指标侧：字段齐全、P95 不小于 P50、一次对话只计一次答题或拒答；一致性与多角色侧：`/api/chat`、`/api/agent`、`/api/team` 对同一题同判（0.128 全拒 / 0.961 全答两向都测）、四角色顺序与校验通过、超纲题改拒答、伪造引用 [9] 被校验判失败并整条换拒答；限流侧：窗口内第 3 次 429 且带 Retry-After、`/api/health` 不被限流；鉴权侧：无 token 401、Bearer 与 X-API-Token 均放行。
+覆盖：切分边界、超长段硬切、短文本整段、索引进出、空文档报错、健康与状态、种子块与条目一一对齐、**可恢复任务**（10 条：只读任务完成并落库、写工具审批前不执行、批准后恢复且不重跑已完成步骤、拒绝不写入、瞬时异常重试一次、笔记写入幂等、API 审批/取消/404/409 全链路、崩溃恢复写工具幂等、任务列表接口、`request_id` 幂等创建）、**持久化**（12 条：写入后重启仍在、零分块文档被 reconcile 清掉、向量 BLOB 往返精度、备份快照一致）、**升级迁移**（4 条：旧库自动补列且数据保留、结构版本写回、全新库与升级库结构一致、重复打开幂等）、**账号与权限**（8 条：登录/登出/会话过期、成员越权建库 403、不能删最后一个管理员、改密后旧会话失效）、**条款级抽取**（10 条：覆盖率区分可答与不可答、双问题合并、句尾不重复加句号）、SSE 事件顺序、同名 `request_id` 的流重放、无 `request_id` 时不缓存、上传删除、非法类型 415；拒答：低覆盖率返回统一拒答、工具结果不带分数不误判、阈值本身锁定；Agent 侧：`calc` 拒绝非算式输入、意图路由不瞎猜算术、重复调用被中断、全部工具失败退回收敛、未知工具不抛异常、来源意图的模式化匹配、`/api/agent` 事件顺序；MCP 侧：`initialize` 协议版本、四个工具的 JSON Schema、`tools/call` 走通一个真实工具、未知方法返回 -32601；指标侧：字段齐全、P95 不小于 P50、一次对话只计一次答题或拒答；一致性与多角色侧：`/api/chat`、`/api/agent`、`/api/team` 对同一题同判（0.128 全拒 / 0.961 全答两向都测）、四角色顺序与校验通过、超纲题改拒答、伪造引用 [9] 被校验判失败并整条换拒答；限流侧：窗口内第 3 次 429 且带 Retry-After、`/api/health` 不被限流；鉴权侧：无 token 401、Bearer 与 X-API-Token 均放行。
 
 ## 已知限制
 

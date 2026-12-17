@@ -23,7 +23,7 @@ import threading
 from pathlib import Path
 from typing import Optional
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 # A column definition that can be appended to an existing table. Every column
 # in _SCHEMA is written in exactly this shape (name, type, optional default),
@@ -130,6 +130,7 @@ CREATE TABLE IF NOT EXISTS settings (
 CREATE TABLE IF NOT EXISTS agent_tasks (
     id                  TEXT PRIMARY KEY,
     workspace_id        TEXT NOT NULL DEFAULT '',
+    request_id          TEXT NOT NULL DEFAULT '',
     question            TEXT NOT NULL,
     generation_question TEXT NOT NULL DEFAULT '',
     planner             TEXT NOT NULL DEFAULT 'rule',
@@ -199,6 +200,10 @@ class Database:
         with conn:
             conn.executescript(_SCHEMA)
             self._add_missing_columns(conn)
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_tasks_request "
+                "ON agent_tasks(workspace_id, request_id) WHERE request_id != ''"
+            )
             current = conn.execute("PRAGMA user_version").fetchone()[0]
             if current < SCHEMA_VERSION:
                 conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")

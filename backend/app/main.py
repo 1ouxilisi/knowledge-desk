@@ -773,6 +773,7 @@ def create_agent_task(req: ChatRequest) -> Dict[str, Any]:
             req.message.strip(),
             workspace_id=req.workspace or _default_workspace_id,
             generation_question=_compose_question(req.message, req.history),
+            request_id=req.request_id or "",
         )
     except TaskError as exc:
         raise HTTPException(400, str(exc)) from exc

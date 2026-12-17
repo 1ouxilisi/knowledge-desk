@@ -20,6 +20,10 @@ import type {
 
 let sequence = 0;
 const nextId = () => `${Date.now().toString(36)}-${sequence++}`;
+const nextRequestId = () =>
+  typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? `task-${crypto.randomUUID()}`
+    : `task-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
 function taskSources(task: AgentTask): Source[] {
   return task.contexts.map((context, index) => ({
@@ -296,7 +300,12 @@ export default function App() {
 
       if (mode === "task") {
         api
-          .createAgentTask({ message: text, history, workspace })
+          .createAgentTask({
+            message: text,
+            history,
+            workspace,
+            request_id: nextRequestId(),
+          })
           .then((task) => {
             patch(assistantId, (item) => ({
               ...item,

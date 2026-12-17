@@ -223,3 +223,28 @@ def test_task_list_endpoint_returns_recent_tasks() -> None:
 
     assert client.get("/api/agent/tasks", params={"limit": 0}).status_code == 422
     assert client.get("/api/agent/tasks", params={"limit": 101}).status_code == 422
+
+
+def test_task_create_is_idempotent_by_request_id() -> None:
+    client = TestClient(app)
+    rid = f"req-{time.time_ns()}"
+    first = client.post(
+        "/api/agent/tasks",
+        json={"message": "记一条笔记：幂等创建", "request_id": rid},
+    )
+    assert first.status_code == 200
+    one = first.json()
+    second = client.post(
+        "/api/agent/tasks",
+        json={"message": "记一条笔记：幂等创建", "request_id": rid},
+    )
+    assert second.status_code == 200
+    two = second.json()
+    assert one["task_id"] == two["task_id"]
+    rows = client.get("/api/agent/tasks", params={"limit": 100}).json()["items"]
+    assert sum(1 for item in rows if item["task_id"] == one["task_id"]) == 1
+    other = client.post(
+        "/api/agent/tasks",
+        json={"message": "记一条笔记：幂等创建", "request_id": rid + "-2"},
+    ).json()
+    assert other["task_id"] != one["task_id"]
