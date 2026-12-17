@@ -16,7 +16,12 @@ from app.agent.runtime import (
     TaskRuntime,
     recover_running_tasks,
 )
-from app.agent.task_report import render_notes_csv, render_task_report, render_tasks_csv
+from app.agent.task_report import (
+    render_audit_overview_report,
+    render_notes_csv,
+    render_task_report,
+    render_tasks_csv,
+)
 from app.db import Database
 from app.main import app
 from app.rag.llm import MockProvider
@@ -1351,3 +1356,75 @@ def test_audit_overview_api_is_workspace_scoped() -> None:
     assert client.get(
         "/api/agent/audit/overview", params={"workspace": f"missing-{workspace}"}
     ).json()["tasks"] == 0
+
+
+def test_audit_overview_report_lists_health_and_issues() -> None:
+    overview = {
+        "workspace": "ws-a",
+        "tasks": 3,
+        "events": 11,
+        "passed": 1,
+        "broken": 2,
+        "anchor": {"enabled": True, "anchored": 0, "missing": 1, "broken": 1},
+        "healthy": False,
+        "issues": [
+            {
+                "kind": "chain", "task_id": "task-1", "question": "被改写的任务",
+                "status": "completed", "reason": "hash mismatch", "broken_at": 0,
+            },
+            {
+                "kind": "anchor", "task_id": "task-2", "question": "未锚定的任务",
+                "status": "awaiting_approval", "reason": "anchor missing", "broken_at": None,
+            },
+        ],
+        "truncated": True,
+        "checked_at": 1700000000,
+    }
+    report = render_audit_overview_report(overview, generated_at=1700000100)
+    assert report.startswith("# Knowledge Desk 任务审计体检报告")
+    assert "- 工作区：`ws-a`" in report
+    assert "- 总体结论：**存在异常**" in report
+    assert "- 任务总数：3" in report and "- 事件总数：11" in report
+    assert "- 哈希链通过：1 / 3" in report and "- 哈希链异常：2" in report
+    assert "已启用 · 已锚定 0 · 未锚定 1 · 锚定异常 1" in report
+    assert "| `task-1` | completed | 哈希链 | hash mismatch | 第 1 条 | 被改写的任务 |" in report
+    assert "| `task-2` | awaiting_approval | 锚定 | anchor missing | — | 未锚定的任务 |" in report
+    assert "仅列出前 20 条异常任务" in report
+    healthy = render_audit_overview_report({
+        "workspace": "ws-b", "tasks": 0, "events": 0, "passed": 0, "broken": 0,
+        "anchor": {"enabled": False, "anchored": 0, "missing": 0, "broken": 0},
+        "healthy": True, "issues": [], "truncated": False, "checked_at": 1700000000,
+    })
+    assert "- 总体结论：**通过**" in healthy
+    assert "- HMAC 锚定：未启用" in healthy
+    assert "未发现异常任务。" in healthy
+
+
+def test_audit_overview_report_endpoint_returns_markdown() -> None:
+    client = TestClient(app)
+    workspace = f"audit-report-{int(time.time() * 1000)}"
+    client.post(
+        "/api/agent/tasks",
+        json={"message": "知识库里有多少个片段", "workspace": workspace},
+    )
+    client.post(
+        "/api/agent/tasks",
+        json={"message": "记一条笔记：体检报告待审批", "workspace": workspace},
+    )
+    response = client.get(
+        "/api/agent/audit/overview/report", params={"workspace": workspace}
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/markdown")
+    assert "attachment" in response.headers["content-disposition"]
+    assert 'filename="knowledge-desk-audit-health.md"' in response.headers["content-disposition"]
+    body = response.text
+    assert body.startswith("# Knowledge Desk 任务审计体检报告")
+    assert "- 工作区：`" + workspace + "`" in body
+    assert "- 总体结论：**通过**" in body
+    assert "- 任务总数：2" in body and "- 哈希链异常：0" in body
+    assert "未发现异常任务。" in body
+    empty = client.get(
+        "/api/agent/audit/overview/report", params={"workspace": f"none-{workspace}"}
+    )
+    assert empty.status_code == 200 and "- 任务总数：0" in empty.text

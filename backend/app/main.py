@@ -45,7 +45,12 @@ from .agent.runtime import (
     TaskRuntime,
     recover_running_tasks,
 )
-from .agent.task_report import render_notes_csv, render_task_report, render_tasks_csv
+from .agent.task_report import (
+    render_audit_overview_report,
+    render_notes_csv,
+    render_task_report,
+    render_tasks_csv,
+)
 from .auth import ensure_bootstrap_admin
 from .config import settings
 from .db import Database, default_db_path
@@ -899,6 +904,22 @@ def agent_audit_overview(workspace: Optional[str] = None) -> Dict[str, Any]:
     """Workspace-wide task audit health: hash chain + optional HMAC anchors."""
     workspace_id = workspace or _default_workspace_id
     return TASK_STORE.audit_overview(workspace_id)
+
+
+@app.get("/api/agent/audit/overview/report")
+def export_agent_audit_overview_report(workspace: Optional[str] = None) -> Response:
+    """Download the workspace audit health check as a Markdown record."""
+    workspace_id = workspace or _default_workspace_id
+    overview = TASK_STORE.audit_overview(workspace_id)
+    return Response(
+        content=render_audit_overview_report(overview),
+        media_type="text/markdown; charset=utf-8",
+        headers={
+            "Content-Disposition": (
+                'attachment; filename="knowledge-desk-audit-health.md"'
+            )
+        },
+    )
 
 
 @app.get("/api/agent/tasks/{task_id}/audit/verify")

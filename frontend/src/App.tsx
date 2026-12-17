@@ -742,6 +742,12 @@ export default function App() {
             auditOverview={auditOverview}
             auditLoading={auditLoading}
             auditError={auditError}
+            auditReportHref={(() => {
+              if (authMode === "ready" && workspaceId) {
+                return `/api/agent/audit/overview/report?workspace=${encodeURIComponent(workspaceId)}`;
+              }
+              return "/api/agent/audit/overview/report";
+            })()}
             onLoadMoreTasks={loadMoreTasks}
             hasDocuments={authMode === "ready" ? docs.length > 0 : undefined}
           />

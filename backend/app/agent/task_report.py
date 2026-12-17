@@ -191,6 +191,65 @@ def render_task_report(task: Dict[str, Any], generated_at: Optional[float] = Non
     return "\n".join(lines)
 
 
+def render_audit_overview_report(
+    overview: Dict[str, Any], generated_at: Optional[float] = None
+) -> str:
+    """Render the workspace-wide audit health check as a Markdown record."""
+    now = generated_at if generated_at is not None else datetime.now(timezone.utc).timestamp()
+    anchor = overview.get("anchor") or {}
+    issues = overview.get("issues") or []
+    enabled = bool(anchor.get("enabled"))
+    if enabled:
+        anchor_line = (
+            f"已启用 · 已锚定 {int(anchor.get('anchored', 0) or 0)} · "
+            f"未锚定 {int(anchor.get('missing', 0) or 0)} · "
+            f"锚定异常 {int(anchor.get('broken', 0) or 0)}"
+        )
+    else:
+        anchor_line = "未启用"
+    lines: List[str] = [
+        "# Knowledge Desk 任务审计体检报告",
+        "",
+        f"- 工作区：`{overview.get('workspace', '') or 'default'}`",
+        f"- 检查时间：{_when(overview.get('checked_at'))}",
+        f"- 报告生成时间：{_when(now)}",
+        f"- 总体结论：**{'通过' if overview.get('healthy') else '存在异常'}**",
+        f"- 任务总数：{int(overview.get('tasks', 0) or 0)}",
+        f"- 事件总数：{int(overview.get('events', 0) or 0)}",
+        f"- 哈希链通过：{int(overview.get('passed', 0) or 0)} / {int(overview.get('tasks', 0) or 0)}",
+        f"- 哈希链异常：{int(overview.get('broken', 0) or 0)}",
+        f"- HMAC 锚定：{anchor_line}",
+        "",
+        "## 异常明细",
+        "",
+    ]
+    if issues:
+        lines.extend([
+            "| 任务 ID | 状态 | 问题类型 | 原因 | 断点 | 问题 |",
+            "|---|---|---|---|---|---|",
+        ])
+        for issue in issues:
+            kind = "锚定" if issue.get("kind") == "anchor" else "哈希链"
+            broken_at = issue.get("broken_at")
+            position = "—" if broken_at is None else f"第 {int(broken_at) + 1} 条"
+            lines.append(
+                "| `{task_id}` | {status} | {kind} | {reason} | {position} | {question} |".format(
+                    task_id=_cell(issue.get("task_id", ""), 80),
+                    status=_cell(issue.get("status", ""), 40),
+                    kind=kind,
+                    reason=_cell(issue.get("reason", ""), 80),
+                    position=position,
+                    question=_cell(issue.get("question", ""), 240),
+                )
+            )
+        if overview.get("truncated"):
+            lines.extend(["", "（仅列出前 20 条异常任务）"])
+    else:
+        lines.append("未发现异常任务。")
+    lines.append("")
+    return "\n".join(lines)
+
+
 _CSV_COLUMNS = [
     "task_id",
     "workspace",

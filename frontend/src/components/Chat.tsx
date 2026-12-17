@@ -39,6 +39,7 @@ type Props = {
   auditOverview: AgentAuditOverview | null;
   auditLoading: boolean;
   auditError: boolean;
+  auditReportHref: string;
   onLoadMoreTasks: () => void;
   // 空库时不摆示例问题：那三条是讲 RAG 技术的，客户点了只会得到拒答，
   // 看起来像系统坏了。先等人上传东西。
@@ -118,6 +119,7 @@ export default function Chat({
   auditOverview,
   auditLoading,
   auditError,
+  auditReportHref,
   onLoadMoreTasks,
   hasDocuments,
 }: Props) {
@@ -169,6 +171,7 @@ export default function Chat({
               auditOverview={auditOverview}
               auditLoading={auditLoading}
               auditError={auditError}
+              auditReportHref={auditReportHref}
               onLoadMore={onLoadMoreTasks}
             />
           )}

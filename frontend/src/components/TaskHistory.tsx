@@ -28,6 +28,7 @@ type Props = {
   auditOverview: AgentAuditOverview | null;
   auditLoading: boolean;
   auditError: boolean;
+  auditReportHref: string;
   onLoadMore: () => void;
 };
 
@@ -92,6 +93,7 @@ export default function TaskHistory({
   auditOverview,
   auditLoading,
   auditError,
+  auditReportHref,
   onLoadMore,
 }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -207,6 +209,14 @@ export default function TaskHistory({
                 ? ` · 锚定 ${auditOverview.anchor.anchored}/${auditOverview.tasks}`
                 : ""}
             </span>
+            <a
+              href={auditReportHref}
+              download="knowledge-desk-audit-health.md"
+              title="导出当前工作区的审计体检报告（Markdown）"
+              className="ml-auto shrink-0 text-[9px] underline opacity-80 hover:opacity-100"
+            >
+              导出体检报告
+            </a>
           </div>
           {auditOverview.issues.length > 0 && (
             <div className="mt-1 flex flex-wrap items-center gap-1">
