@@ -4,6 +4,7 @@ import type { AgentNote, AgentTaskSummary } from "../lib/types";
 type Props = {
   items: AgentTaskSummary[];
   total: number;
+  counts: Record<string, number>;
   loadingMore?: boolean;
   query: string;
   statusFilter: string;
@@ -52,6 +53,7 @@ function formatTime(seconds: number): string {
 export default function TaskHistory({
   items,
   total,
+  counts,
   loadingMore,
   query,
   statusFilter,
@@ -119,12 +121,12 @@ export default function TaskHistory({
           onChange={(event) => onStatusChange(event.target.value)}
           className="shrink-0 rounded-lg border border-slate-200 bg-white px-1.5 py-1 text-[10px] text-ink-600 outline-none focus:border-accent-500"
         >
-          <option value="all">全部状态</option>
-          <option value="awaiting_approval">待审批</option>
-          <option value="completed">已完成</option>
-          <option value="failed">失败</option>
-          <option value="cancelled">已取消</option>
-          <option value="running">执行中</option>
+          <option value="all">全部状态 ({counts.all ?? totalCount})</option>
+          <option value="awaiting_approval">待审批 ({counts.awaiting_approval ?? 0})</option>
+          <option value="completed">已完成 ({counts.completed ?? 0})</option>
+          <option value="failed">失败 ({counts.failed ?? 0})</option>
+          <option value="cancelled">已取消 ({counts.cancelled ?? 0})</option>
+          <option value="running">执行中 ({counts.running ?? 0})</option>
         </select>
       </div>
       <div className="mt-2 flex max-h-[320px] flex-col divide-y divide-slate-100 overflow-y-auto">

@@ -204,12 +204,15 @@ class AgentTaskStore:
 
     @staticmethod
     def _task_filter(
-        workspace_id: str, status: str = "", query: str = ""
+        workspace_id: Optional[str], status: str = "", query: str = ""
     ) -> tuple[str, List[Any]]:
-        clause = " WHERE t.workspace_id=?"
-        params: List[Any] = [workspace_id]
+        clauses: List[str] = []
+        params: List[Any] = []
+        if workspace_id is not None:
+            clauses.append("t.workspace_id=?")
+            params.append(workspace_id)
         if status:
-            clause += " AND t.status=?"
+            clauses.append("t.status=?")
             params.append(status)
         if query.strip():
             escaped = (
@@ -218,8 +221,13 @@ class AgentTaskStore:
                 .replace("%", "\\%")
                 .replace("_", "\\_")
             )
-            clause += " AND t.question LIKE ? ESCAPE '\\'"
-            params.append(f"%{escaped}%")
+            pattern = f"%{escaped}%"
+            clauses.append(
+                "(t.question LIKE ? ESCAPE '\\' OR t.answer LIKE ? ESCAPE '\\' "
+                "OR t.id LIKE ? ESCAPE '\\')"
+            )
+            params.extend([pattern, pattern, pattern])
+        clause = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         return clause, params
 
     def count_tasks(
@@ -270,13 +278,22 @@ class AgentTaskStore:
             for row in rows
         ]
 
-    def status_counts(self) -> Dict[str, int]:
+    def status_counts(
+        self, workspace_id: Optional[str] = None, query: str = ""
+    ) -> Dict[str, int]:
         counts = {
-            "running": 0, "awaiting_approval": 0,
+            "all": 0, "running": 0, "awaiting_approval": 0,
             "completed": 0, "cancelled": 0, "failed": 0,
         }
-        for row in self.db.query("SELECT status, COUNT(*) AS n FROM agent_tasks GROUP BY status"):
-            counts[str(row["status"])] = int(row["n"])
+        clause, params = self._task_filter(workspace_id, "", query)
+        rows = self.db.query(
+            f"SELECT t.status, COUNT(*) AS n FROM agent_tasks t{clause} GROUP BY t.status",
+            tuple(params),
+        )
+        for row in rows:
+            count = int(row["n"])
+            counts[str(row["status"])] = count
+            counts["all"] += count
         return counts
 
     def list_running_tasks(self) -> List[Dict[str, str]]:

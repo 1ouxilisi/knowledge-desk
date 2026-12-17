@@ -843,6 +843,7 @@ def list_agent_tasks(
             offset=offset,
         ),
         "total": TASK_STORE.count_tasks(workspace_id, status or "", q or ""),
+        "counts": TASK_STORE.status_counts(workspace_id, q or ""),
         "limit": limit,
         "offset": offset,
     }

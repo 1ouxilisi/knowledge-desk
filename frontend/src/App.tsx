@@ -79,6 +79,7 @@ export default function App() {
   const [taskHistory, setTaskHistory] = useState<AgentTaskSummary[]>([]);
   const [notes, setNotes] = useState<AgentNote[]>([]);
   const [taskTotal, setTaskTotal] = useState(0);
+  const [taskCounts, setTaskCounts] = useState<Record<string, number>>({ all: 0 });
   const [taskLoadingMore, setTaskLoadingMore] = useState(false);
   const [taskQuery, setTaskQuery] = useState("");
   const [taskStatus, setTaskStatus] = useState("all");
@@ -177,6 +178,7 @@ export default function App() {
       const taskPayload = await api.listAgentTasks(workspace, 20, 0, taskFilters());
       setTaskHistory(taskPayload.items);
       setTaskTotal(taskPayload.total ?? taskPayload.items.length);
+      setTaskCounts(taskPayload.counts ?? { all: taskPayload.total ?? taskPayload.items.length });
     } catch {
       /* task history is auxiliary; keep the chat usable if it fails */
     }
@@ -219,12 +221,13 @@ export default function App() {
         return [...prev, ...payload.items.filter((item) => !seen.has(item.task_id))];
       });
       setTaskTotal(payload.total ?? taskTotal);
+      setTaskCounts(payload.counts ?? taskCounts);
     } catch {
       /* keep the currently loaded page */
     } finally {
       setTaskLoadingMore(false);
     }
-  }, [authMode, workspaceId, taskHistory.length, taskTotal, taskLoadingMore, taskFilters]);
+  }, [authMode, workspaceId, taskHistory.length, taskTotal, taskCounts, taskLoadingMore, taskFilters]);
 
   const loadMoreNotes = useCallback(async () => {
     if (noteLoadingMore || notes.length >= noteTotal) return;
@@ -382,6 +385,10 @@ export default function App() {
       await api.deleteAgentTask(taskId);
       setTaskHistory((prev) => prev.filter((item) => item.task_id !== taskId));
       setTaskTotal((current) => Math.max(0, current - 1));
+      setTaskCounts((prev) => ({
+        ...prev,
+        all: Math.max(0, (prev.all ?? 1) - 1),
+      }));
       setMessages((prev) => {
         const index = prev.findIndex((item) => item.task?.task_id === taskId);
         if (index < 0) return prev;
@@ -658,6 +665,7 @@ export default function App() {
             onVerifyTaskAudit={verifyTaskAudit}
             taskHistory={taskHistory}
             taskTotal={taskTotal}
+            taskCounts={taskCounts}
             taskLoadingMore={taskLoadingMore}
             taskQuery={taskQuery}
             taskStatus={taskStatus}

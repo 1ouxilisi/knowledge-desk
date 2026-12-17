@@ -987,3 +987,47 @@ def test_task_detail_lists_rerun_children_and_report(tmp_path) -> None:
     remaining = store.get(source["task_id"])["rerun_children"]
     assert [child["task_id"] for child in remaining] == [child_b["task_id"]]
     assert "重跑子任务：—" in render_task_report(source)
+
+
+def test_task_search_matches_answer_and_id_with_status_counts() -> None:
+    client = TestClient(app)
+    token = f"计数检索{int(time.time() * 1000)}"
+    done = client.post(
+        "/api/agent/tasks", json={"message": f"记一条笔记：{token} 已完成"}
+    ).json()
+    assert client.post(
+        f"/api/agent/tasks/{done['task_id']}/approve", json={"approved": True}
+    ).status_code == 200
+    pending = client.post(
+        "/api/agent/tasks", json={"message": f"记一条笔记：{token} 待审批"}
+    ).json()
+    cancelled = client.post(
+        "/api/agent/tasks", json={"message": f"记一条笔记：{token} 已取消"}
+    ).json()
+    assert client.post(f"/api/agent/tasks/{cancelled['task_id']}/cancel").status_code == 200
+    listed = client.get("/api/agent/tasks", params={"q": token, "limit": 2}).json()
+    assert listed["total"] == 3 and len(listed["items"]) == 2
+    assert listed["counts"]["all"] == 3
+    assert listed["counts"]["completed"] == 1
+    assert listed["counts"]["awaiting_approval"] == 1
+    assert listed["counts"]["cancelled"] == 1
+    only_pending = client.get(
+        "/api/agent/tasks", params={"q": token, "status": "awaiting_approval"}
+    ).json()
+    assert only_pending["total"] == 1
+    assert only_pending["counts"]["all"] == 3  # counts ignore the status filter
+    assert only_pending["counts"]["completed"] == 1
+    by_id = client.get("/api/agent/tasks", params={"q": done["task_id"]}).json()
+    assert [item["task_id"] for item in by_id["items"]] == [done["task_id"]]
+    assert by_id["total"] == 1
+    # Search also reaches the saved answer, not only the question text.
+    detail = client.get(f"/api/agent/tasks/{done['task_id']}").json()
+    answer_fragment = detail["answer"].strip().splitlines()[0][:8]
+    assert answer_fragment
+    by_answer = client.get("/api/agent/tasks", params={"q": answer_fragment}).json()
+    assert done["task_id"] in [item["task_id"] for item in by_answer["items"]]
+    missing = client.get("/api/agent/tasks", params={"q": f"不存在{token}"}).json()
+    assert missing["total"] == 0
+    assert missing["counts"]["all"] == 0 and missing["counts"]["completed"] == 0
+    global_counts = client.get("/api/metrics").json()["agent_tasks"]
+    assert "all" in global_counts and global_counts["all"] >= 3

@@ -15,6 +15,7 @@ type Props = {
   onVerifyTaskAudit: (messageId: string, taskId: string) => Promise<void>;
   taskHistory: AgentTaskSummary[];
   taskTotal: number;
+  taskCounts: Record<string, number>;
   taskLoadingMore: boolean;
   taskQuery: string;
   taskStatus: string;
@@ -87,6 +88,7 @@ export default function Chat({
   onVerifyTaskAudit,
   taskHistory,
   taskTotal,
+  taskCounts,
   taskLoadingMore,
   taskQuery,
   taskStatus,
@@ -131,6 +133,7 @@ export default function Chat({
             <TaskHistory
               items={taskHistory}
               total={taskTotal}
+              counts={taskCounts}
               loadingMore={taskLoadingMore}
               query={taskQuery}
               statusFilter={taskStatus}

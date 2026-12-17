@@ -134,6 +134,7 @@ export const api = {
     return request<{
       items: AgentTaskSummary[];
       total: number;
+      counts: Record<string, number>;
       limit: number;
       offset: number;
     }>(`/api/agent/tasks?${params.toString()}`);
