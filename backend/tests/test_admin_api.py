@@ -492,3 +492,36 @@ def test_server_side_backups_api_and_permissions(client) -> None:
     assert client.get("/api/admin/backups").status_code == 403
     assert client.post("/api/admin/backups").status_code == 403
     assert client.delete(f"/api/admin/backups/{name}").status_code == 403
+
+
+def test_backup_verify_endpoints(client) -> None:
+    login(client)
+    client.post("/api/admin/workspaces", json={"name": "校验接口库"})
+    name = client.post("/api/admin/backups").json()["item"]["name"]
+
+    saved = client.post(f"/api/admin/backups/{name}/verify")
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["ok"] is True and saved.json()["name"] == name
+
+    download = client.get("/api/admin/backup")
+    uploaded = client.post(
+        "/api/admin/backups/verify",
+        files={"file": ("manual-backup.zip", download.content, "application/zip")},
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    assert uploaded.json()["ok"] is True
+
+    bad = client.post(
+        "/api/admin/backups/verify",
+        files={"file": ("broken.zip", b"not-a-zip", "application/zip")},
+    )
+    assert bad.status_code == 200 and bad.json()["ok"] is False
+    assert client.post("/api/admin/backups/evil.zip/verify").status_code == 404
+
+    audit = client.get("/api/admin/audit", params={"action": "backup.verify"}).json()
+    assert audit["total"] >= 3
+
+    client.cookies.clear()
+    login(client, "staff@example.com", "member-pass-1")
+    assert client.post("/api/admin/backups/verify").status_code in (403, 422)
+    assert client.post(f"/api/admin/backups/{name}/verify").status_code == 403

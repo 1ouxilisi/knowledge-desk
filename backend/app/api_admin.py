@@ -712,6 +712,51 @@ def backups_create(user: auth_mod.User = Depends(require_admin)) -> Dict[str, An
     return {"item": {k: item[k] for k in ("name", "size", "modified_at", "pruned")}}
 
 
+@router.post("/backups/verify")
+async def backups_verify_upload(
+    file: UploadFile = File(...),
+    user: auth_mod.User = Depends(require_admin),
+) -> Dict[str, Any]:
+    st = state()
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(400, "文件为空")
+    if len(raw) > backup_store.MAX_VERIFY_BYTES:
+        raise HTTPException(
+            413,
+            f"文件超过 {backup_store.MAX_VERIFY_BYTES // (1024 * 1024)} MB，无法在线校验",
+        )
+    result = backup_store.verify_backup_bytes(raw)
+    st.db.audit(
+        user.id,
+        "backup.verify",
+        (file.filename or "upload.zip")[:120],
+        "ok" if result["ok"] else "; ".join(result["errors"])[:400],
+    )
+    return result
+
+
+@router.post("/backups/{name}/verify")
+def backups_verify_saved(
+    name: str, user: auth_mod.User = Depends(require_admin)
+) -> Dict[str, Any]:
+    st = state()
+    path = backup_store.safe_backup_path(backup_store.backup_directory(st.db), name)
+    if path is None:
+        raise HTTPException(404, "备份文件不存在")
+    if path.stat().st_size > backup_store.MAX_VERIFY_BYTES:
+        raise HTTPException(413, "备份文件过大，无法在线校验")
+    result = backup_store.verify_backup_bytes(path.read_bytes())
+    result["name"] = name
+    st.db.audit(
+        user.id,
+        "backup.verify",
+        name,
+        "ok" if result["ok"] else "; ".join(result["errors"])[:400],
+    )
+    return result
+
+
 @router.get("/backups/{name}")
 def backups_download(
     name: str, user: auth_mod.User = Depends(require_admin)

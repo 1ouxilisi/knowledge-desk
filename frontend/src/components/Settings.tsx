@@ -4,6 +4,7 @@ import {
   type ApiToken,
   type AuditEntry,
   type BackupItem,
+  type BackupVerifyResult,
   type FeedbackEntry,
   type Member,
   type QuotaItem,
@@ -62,6 +63,8 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
   const [backupInterval, setBackupInterval] = useState(24);
   const [backupKeep, setBackupKeep] = useState(7);
   const [backupBusy, setBackupBusy] = useState(false);
+  const [backupVerifyResult, setBackupVerifyResult] = useState<BackupVerifyResult | null>(null);
+  const [backupVerifyBusy, setBackupVerifyBusy] = useState(false);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [workspaceAccess, setWorkspaceAccess] = useState<Record<string, string[]>>({});
   const [myQuota, setMyQuota] = useState<QuotaSnapshot | null>(null);
@@ -202,6 +205,33 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
       await load();
     } catch (error) {
       setNote({ kind: "err", text: (error as Error).message });
+    }
+  }
+
+  async function verifyServerBackup(name: string) {
+    setBackupVerifyBusy(true);
+    try {
+      const result = await api.verifyServerBackup(name);
+      setBackupVerifyResult({ ...result, name });
+    } catch (error) {
+      setNote({ kind: "err", text: (error as Error).message });
+    } finally {
+      setBackupVerifyBusy(false);
+    }
+  }
+
+  async function verifyUploadedBackup(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setBackupVerifyBusy(true);
+    try {
+      const result = await api.verifyBackupFile(file);
+      setBackupVerifyResult({ ...result, name: file.name });
+    } catch (error) {
+      setNote({ kind: "err", text: (error as Error).message });
+    } finally {
+      setBackupVerifyBusy(false);
     }
   }
 
@@ -871,7 +901,53 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
                     >
                       {backupBusy ? "创建中…" : "立即创建服务器备份"}
                     </button>
+                    <label className="cursor-pointer rounded border border-slate-200 px-3 py-2 text-[12px] text-ink-600 hover:bg-slate-50">
+                      {backupVerifyBusy ? "校验中…" : "校验本地备份 zip"}
+                      <input
+                        type="file"
+                        accept=".zip,application/zip"
+                        className="hidden"
+                        disabled={backupVerifyBusy}
+                        onChange={(event) => void verifyUploadedBackup(event)}
+                      />
+                    </label>
                   </div>
+                  {backupVerifyResult && (
+                    <div
+                      className={[
+                        "rounded border px-3 py-2 text-[11px]",
+                        backupVerifyResult.ok
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                          : "border-red-200 bg-red-50 text-red-600",
+                      ].join(" ")}
+                    >
+                      <p className="font-medium">
+                        {backupVerifyResult.ok ? "校验通过" : "校验失败"}
+                        {backupVerifyResult.name ? ` · ${backupVerifyResult.name}` : ""}
+                        {backupVerifyResult.manifest_version
+                          ? ` · manifest v${backupVerifyResult.manifest_version}`
+                          : ""}
+                      </p>
+                      {backupVerifyResult.actual && (
+                        <p className="mt-1 text-[10px] opacity-80">
+                          实际 schema v{backupVerifyResult.actual.schema_version ?? "?"} ·
+                          integrity {backupVerifyResult.actual.integrity ?? "?"} ·
+                          文档 {backupVerifyResult.actual.counts?.documents ?? "?"} ·
+                          分块 {backupVerifyResult.actual.counts?.chunks ?? "?"}
+                        </p>
+                      )}
+                      {backupVerifyResult.warnings.map((warning) => (
+                        <p key={warning} className="mt-1 text-amber-700">
+                          提示：{warning}
+                        </p>
+                      ))}
+                      {backupVerifyResult.errors.map((error) => (
+                        <p key={error} className="mt-1">
+                          {error}
+                        </p>
+                      ))}
+                    </div>
+                  )}
                   <p className="text-[10px] leading-relaxed text-ink-400">
                     {backupInterval > 0
                       ? `自动备份：每 ${backupInterval} 小时检查一次，最多保留 ${backupKeep} 份，保存在数据目录的 backups/（可用 KD_BACKUP_INTERVAL_HOURS / KD_BACKUP_KEEP 调整）。`
@@ -895,6 +971,14 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
                               minute: "2-digit",
                             })}
                           </span>
+                          <button
+                            type="button"
+                            disabled={backupVerifyBusy}
+                            onClick={() => void verifyServerBackup(item.name)}
+                            className="text-[10px] text-accent-600 hover:underline disabled:opacity-40"
+                          >
+                            校验
+                          </button>
                           <a
                             href={`/api/admin/backups/${encodeURIComponent(item.name)}`}
                             className="text-[10px] text-accent-600 hover:underline"

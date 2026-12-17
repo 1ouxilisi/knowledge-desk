@@ -45,6 +45,23 @@ export type BackupItem = {
   pruned?: string[];
 };
 
+export type BackupVerifyResult = {
+  ok: boolean;
+  errors: string[];
+  warnings: string[];
+  manifest_version?: number;
+  manifest?: Record<string, unknown> | null;
+  actual?: {
+    sha256?: string;
+    bytes?: number;
+    integrity?: string;
+    schema_version?: number;
+    foreign_key_errors?: number;
+    counts?: Record<string, number>;
+  } | null;
+  name?: string;
+};
+
 export type ApiToken = {
   id: string;
   name: string;
@@ -214,6 +231,19 @@ export const api = {
     request<{ deleted: string }>(`/api/admin/backups/${encodeURIComponent(name)}`, {
       method: "DELETE",
     }),
+  verifyBackupFile: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<BackupVerifyResult>("/api/admin/backups/verify", {
+      method: "POST",
+      body: form,
+    });
+  },
+  verifyServerBackup: (name: string) =>
+    request<BackupVerifyResult>(
+      `/api/admin/backups/${encodeURIComponent(name)}/verify`,
+      { method: "POST" }
+    ),
   tokens: () => request<{ items: ApiToken[] }>("/api/admin/tokens"),
   createToken: (name: string, expires_in_days: number) =>
     request<{ token: string; item: ApiToken }>("/api/admin/tokens", {
