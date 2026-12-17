@@ -1,4 +1,4 @@
-"""Retrieval evaluation: Recall@1, Recall@3, MRR@3 over a 20-case set.
+"""Retrieval evaluation: Recall@1, Recall@3, MRR@3 over hand-written sets.
 
 Why this exists: the earlier build shipped a "hybrid retrieval" claim with no
 number behind it. Worse, its default embedding was a hashing bag-of-tokens, so
@@ -6,9 +6,13 @@ the "dense" half of the blend was a second lexical signal wearing a vector
 costume. You cannot defend that in an interview, and you cannot tell whether a
 change helps.
 
+Two sets are reported: the original 20-case set used while tuning, and an
+independent 20-case holdout written afterwards to measure the optimism gap.
+
 Run:
     python -m tools.eval_retrieval                  # hash vs lexical, offline
     python -m tools.eval_retrieval --local          # also score bge-small-zh
+    python -m tools.eval_retrieval --set holdout    # held-out set only
 
 Ground truth is the entry id, not the chunk id: chunk ids are per-document
 uuids and change on every restart, while the "## 7 · ..." header is stable and
@@ -33,6 +37,7 @@ from app.store import KnowledgeStore  # noqa: E402
 
 KB = BACKEND / "data" / "kb.json"
 EVAL = BACKEND / "data" / "eval_set.json"
+HOLDOUT = BACKEND / "data" / "eval_set_holdout.json"
 HEADER = re.compile(r"^## (\d+) ·")
 
 
@@ -84,10 +89,24 @@ def main() -> int:
     parser.add_argument("--cache", default="/home/user/.cache/hf")
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--alpha", type=float, default=0.4, help="lexical weight in the hybrid blend")
+    parser.add_argument(
+        "--set", choices=["primary", "holdout", "all"], default="all",
+        help="evaluation set(s) to report (default: both)",
+    )
     args = parser.parse_args()
 
-    cases = json.loads(EVAL.read_text(encoding="utf-8"))
-    print(f"案例数 {len(cases)} · 语料 {len(load_seed_pieces(KB))} 条 · 混合权重 lexical={args.alpha}\n")
+    all_sets = [("主评测集（调参用）", EVAL), ("留出评测集（独立编写）", HOLDOUT)]
+    if args.set == "primary":
+        selected = all_sets[:1]
+    elif args.set == "holdout":
+        selected = all_sets[1:]
+    else:
+        selected = all_sets
+    loaded = [(label, json.loads(path.read_text(encoding="utf-8"))) for label, path in selected]
+    print(
+        " · ".join(f"{label}: {len(cases)} 题" for label, cases in loaded)
+        + f" · 语料 {len(load_seed_pieces(KB))} 条 · 混合权重 lexical={args.alpha}"
+    )
 
     runs: List[Tuple[str, KnowledgeStore, float]] = []
 
@@ -103,14 +122,16 @@ def main() -> int:
         runs.append((f"bge 混合 (w={args.alpha})", local_store, args.alpha))
 
     header = f"{'策略':<24}{'Recall@1':>10}{'Recall@3':>10}{'MRR@3':>8}"
-    print(header)
-    print("-" * len(header))
-    for name, store, weight in runs:
-        result = evaluate(store, cases, weight)
-        print(f"{name:<24}{result['recall@1']:>10.3f}{result['recall@3']:>10.3f}{result['mrr@3']:>8.3f}")
-        if args.verbose and result["misses"]:
-            for query, target, got in result["misses"]:
-                print(f"    漏: {query[:28]} → 期望 {target}, 实得 {got}")
+    for label, cases in loaded:
+        print(f"\n== {label} · {len(cases)} 题 ==")
+        print(header)
+        print("-" * len(header))
+        for name, store, weight in runs:
+            result = evaluate(store, cases, weight)
+            print(f"{name:<24}{result['recall@1']:>10.3f}{result['recall@3']:>10.3f}{result['mrr@3']:>8.3f}")
+            if args.verbose and result["misses"]:
+                for query, target, got in result["misses"]:
+                    print(f"    漏: {query[:28]} → 期望 {target}, 实得 {got}")
     return 0
 
 
