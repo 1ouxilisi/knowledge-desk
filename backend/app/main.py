@@ -91,6 +91,7 @@ if EPHEMERAL:
     store = KnowledgeStore(settings.chunk_size, settings.chunk_overlap)
 else:
     _database = Database(default_db_path())
+    METRICS.attach(_database)
     _bootstrap_ws = default_workspace(_database)
     _default_workspace_id = _bootstrap_ws.id
     _store_registry = StoreRegistry(
@@ -145,7 +146,10 @@ async def _lifespan(application: FastAPI):
         daemon=True,
         name="task-recovery",
     ).start()
-    yield
+    try:
+        yield
+    finally:
+        METRICS.flush()
 
 
 app = FastAPI(title="Knowledge Desk", version="3.0.0", lifespan=_lifespan)
@@ -457,13 +461,14 @@ def health() -> Dict[str, Any]:
 
 
 @app.get("/api/metrics")
-def metrics() -> Dict[str, Any]:
+def metrics(request: Request) -> Dict[str, Any]:
     """Self-reported numbers: request count, error count, refusal rate, P50/P95.
 
-    These start from zero on every boot. The load-test figures in the README are
-    synthetic; anything here is real traffic, and before this goes public there
-    is none.
+    In product mode only admins may read this endpoint. Counters and the
+    500-sample window persist in SQLite; uptime_s still resets each boot.
     """
+    _ensure_admin(request)
+    METRICS.flush()
     payload = METRICS.snapshot()
     payload["agent_tasks"] = TASK_STORE.status_counts()
     return payload
