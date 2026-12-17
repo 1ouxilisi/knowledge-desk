@@ -1094,3 +1094,75 @@ def test_notes_csv_export_neutralizes_formulas_and_handles_orphans() -> None:
     assert rows[0]["source_question"] == ""
     assert rows[0]["source_status"] == ""
     assert rows[0]["updated_at"] == "2023-11-14 22:13:21 UTC"
+
+
+def test_audit_anchor_hmac_detects_full_chain_rewrite(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("RAG_AUDIT_ANCHOR_KEY", "deployment-secret")
+    db, store, kb, runtime = _runtime(tmp_path)
+    task = runtime.create(kb, "记一条笔记：审计锚定验证")
+    done = runtime.approve(task["task_id"], kb, approved=True)
+    task_id = task["task_id"]
+    chain = done["audit_chain"]
+    assert chain["valid"] is True
+    assert chain["anchor"] == {
+        "enabled": True, "anchored": True, "valid": True, "reason": "",
+    }
+    assert len(store.db.query_one("SELECT audit_anchor FROM agent_tasks WHERE id=?", (task_id,))[0]) == 64
+    assert "审计链校验：通过（4 条事件） · 已锚定" in render_task_report(done)
+
+    # Simulate a DB-level attacker rewriting one event and recomputing the whole
+    # hash chain. The HMAC anchor lives under a key outside the database.
+    rows = store.events(task_id)
+    rows[1]["detail"] = "rewritten event"
+    prev = ""
+    for row in rows:
+        digest = store._event_hash(
+            task_id, row["at"], row["event"], row["detail"], prev
+        )
+        store.db.execute(
+            "UPDATE agent_task_events SET detail=?, prev_hash=?, hash=? "
+            "WHERE task_id=? AND at=? AND event=?",
+            (row["detail"], prev, digest, task_id, row["at"], row["event"]),
+        )
+        prev = digest
+    assert store._verify_event_list(task_id, store.events(task_id))[
+        "anchor"
+    ]["valid"] is False
+    result = store.verify_events(task_id)
+    assert result["valid"] is False
+    assert result["reason"] == "anchor mismatch"
+    assert result["anchor"]["valid"] is False
+    fresh = store.get(task_id)
+    assert fresh is not None
+    assert "锚定失败（anchor mismatch）" in render_task_report(fresh)
+
+
+def test_audit_anchor_missing_and_disabled_states(tmp_path, monkeypatch) -> None:
+    monkeypatch.delenv("RAG_AUDIT_ANCHOR_KEY", raising=False)
+    db, store, kb, runtime = _runtime(tmp_path)
+    task = runtime.create(kb, "记一条笔记：未启用锚定")
+    runtime.approve(task["task_id"], kb, approved=True)
+    plain = store.verify_events(task["task_id"])
+    assert "anchor" not in plain and plain["valid"] is True
+
+    monkeypatch.setenv("RAG_AUDIT_ANCHOR_KEY", "new-deployment-secret")
+    unanchored = store.verify_events(task["task_id"])
+    assert unanchored["valid"] is True
+    assert unanchored["anchor"] == {
+        "enabled": True, "anchored": False, "valid": None, "reason": "anchor missing",
+    }
+    fresh = store.get(task["task_id"])
+    assert fresh is not None
+    assert "未锚定" in render_task_report(fresh)
+
+    anchored = runtime.create(kb, "记一条笔记：启用锚定后的新任务")
+    runtime.approve(anchored["task_id"], kb, approved=True)
+    assert store.verify_events(anchored["task_id"])["anchor"]["valid"] is True
+
+    # Turning the key off clears the anchor on the next append instead of
+    # leaving a stale signature that would later look like tampering.
+    monkeypatch.delenv("RAG_AUDIT_ANCHOR_KEY", raising=False)
+    store.add_event(anchored["task_id"], "note", "manual")
+    row = db.query_one("SELECT audit_anchor FROM agent_tasks WHERE id=?", (anchored["task_id"],))
+    assert row["audit_anchor"] == ""
+    assert "anchor" not in store.verify_events(anchored["task_id"])

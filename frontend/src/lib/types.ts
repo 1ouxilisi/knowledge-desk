@@ -85,11 +85,19 @@ export type AgentTaskEvent = {
   hash?: string;
 };
 
+export type AgentAuditAnchor = {
+  enabled: boolean;
+  anchored: boolean;
+  valid: boolean | null;
+  reason: string;
+};
+
 export type AgentAuditChain = {
   valid: boolean;
   count: number;
   broken_at: number | null;
   reason: string;
+  anchor?: AgentAuditAnchor;
 };
 
 export type AgentTaskContext = {

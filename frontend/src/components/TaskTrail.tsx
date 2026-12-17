@@ -228,6 +228,25 @@ export default function TaskTrail({ task, busy, onAction, onOpenTask, onVerifyAu
                   : `哈希链异常（第 ${chain.broken_at ?? "?"} 条）`}
               </span>
             )}
+            {chain?.anchor?.enabled && (
+              <span
+                title={chain.anchor.reason || "基于独立密钥的 HMAC 锚定"}
+                className={[
+                  "rounded px-1.5 py-px text-[9px]",
+                  chain.anchor.valid === true
+                    ? "bg-emerald-50 text-emerald-700"
+                    : chain.anchor.valid === false
+                    ? "bg-red-50 text-red-600"
+                    : "bg-amber-50 text-amber-700",
+                ].join(" ")}
+              >
+                {chain.anchor.valid === true
+                  ? "已锚定"
+                  : chain.anchor.valid === false
+                  ? "锚定异常"
+                  : "未锚定"}
+              </span>
+            )}
           </summary>
           <div className="mt-1.5 flex items-center justify-between gap-2">
             <span className="text-[9px] text-ink-300">

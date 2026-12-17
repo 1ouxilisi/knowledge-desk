@@ -23,7 +23,7 @@ import threading
 from pathlib import Path
 from typing import Optional
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 # A column definition that can be appended to an existing table. Every column
 # in _SCHEMA is written in exactly this shape (name, type, optional default),
@@ -141,6 +141,7 @@ CREATE TABLE IF NOT EXISTS agent_tasks (
     contexts_json       TEXT NOT NULL DEFAULT '[]',
     pending_index       INTEGER NOT NULL DEFAULT 0,
     error               TEXT NOT NULL DEFAULT '',
+    audit_anchor        TEXT NOT NULL DEFAULT '',
     created_at          REAL NOT NULL,
     updated_at          REAL NOT NULL
 );

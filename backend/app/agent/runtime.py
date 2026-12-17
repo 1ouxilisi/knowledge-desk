@@ -22,7 +22,9 @@ plain-retrieval fallback when every tool failed.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
+import os
 import threading
 import time
 import uuid
@@ -341,6 +343,15 @@ class AgentTaskStore:
                     )
                     prev = digest
 
+    @staticmethod
+    def _anchor_secret() -> str:
+        return os.environ.get("RAG_AUDIT_ANCHOR_KEY", "").strip()
+
+    @staticmethod
+    def _anchor_mac(secret: str, task_id: str, count: int, head_hash: str) -> str:
+        raw = f"{task_id}\n{int(count)}\n{head_hash}"
+        return hmac.new(secret.encode("utf-8"), raw.encode("utf-8"), hashlib.sha256).hexdigest()
+
     def add_event(self, task_id: str, event: str, detail: str = "") -> None:
         event = event[:60]
         detail = detail[:500]
@@ -358,6 +369,26 @@ class AgentTaskStore:
                 ") VALUES (?,?,?,?,?,?)",
                 (task_id, at, event, detail, prev_hash, digest),
             )
+            secret = self._anchor_secret()
+            if secret:
+                count_row = self.db.query_one(
+                    "SELECT COUNT(*) AS n FROM agent_task_events WHERE task_id=?",
+                    (task_id,),
+                )
+                anchor = self._anchor_mac(
+                    secret, task_id, int(count_row["n"]), digest
+                )
+                self.db.execute(
+                    "UPDATE agent_tasks SET audit_anchor=? WHERE id=?",
+                    (anchor, task_id),
+                )
+            else:
+                # A stale anchor from an earlier key would look like tampering;
+                # clear it when new events are appended without a configured key.
+                self.db.execute(
+                    "UPDATE agent_tasks SET audit_anchor='' WHERE id=?",
+                    (task_id,),
+                )
 
     def events(self, task_id: str) -> List[Dict[str, Any]]:
         rows = self.db.query(
@@ -370,6 +401,20 @@ class AgentTaskStore:
     def _verify_event_list(
         self, task_id: str, events: List[Dict[str, Any]]
     ) -> Dict[str, Any]:
+        secret = self._anchor_secret()
+        stored_anchor = ""
+        if secret:
+            anchor_row = self.db.query_one(
+                "SELECT audit_anchor FROM agent_tasks WHERE id=?", (task_id,)
+            )
+            stored_anchor = str(anchor_row["audit_anchor"] or "") if anchor_row else ""
+        anchor_meta = {
+            "enabled": bool(secret),
+            "anchored": bool(secret and stored_anchor and events),
+            "valid": None,
+            "reason": "",
+        } if secret else None
+
         prev = ""
         for index, event in enumerate(events):
             expected = self._event_hash(
@@ -377,19 +422,44 @@ class AgentTaskStore:
             )
             if event.get("prev_hash", "") != prev or event.get("hash", "") != expected:
                 reason = "prev_hash mismatch" if event.get("prev_hash", "") != prev else "hash mismatch"
-                return {
+                result: Dict[str, Any] = {
                     "valid": False,
                     "count": len(events),
                     "broken_at": index,
                     "reason": reason,
                 }
+                if anchor_meta is not None:
+                    if stored_anchor:
+                        anchor_meta["valid"] = False
+                        anchor_meta["reason"] = "chain broken"
+                    result["anchor"] = anchor_meta
+                return result
             prev = expected
-        return {
+
+        result = {
             "valid": True,
             "count": len(events),
             "broken_at": None,
             "reason": "",
         }
+        if anchor_meta is not None:
+            if events and stored_anchor:
+                expected_anchor = self._anchor_mac(secret, task_id, len(events), prev)
+                if hmac.compare_digest(stored_anchor, expected_anchor):
+                    anchor_meta["valid"] = True
+                else:
+                    anchor_meta["valid"] = False
+                    anchor_meta["reason"] = "anchor mismatch"
+                    result = {
+                        "valid": False,
+                        "count": len(events),
+                        "broken_at": len(events) - 1,
+                        "reason": "anchor mismatch",
+                    }
+            elif events and not stored_anchor:
+                anchor_meta["reason"] = "anchor missing"
+            result["anchor"] = anchor_meta
+        return result
 
     def verify_events(self, task_id: str) -> Dict[str, Any]:
         """Recompute the per-task hash chain and report the first broken entry."""

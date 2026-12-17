@@ -62,7 +62,7 @@ def test_fresh_database_has_every_declared_column(tmp_path):
         "agent_tasks": {
             "id", "workspace_id", "request_id", "rerun_of", "question", "generation_question",
             "planner", "status", "stopped", "answer", "contexts_json",
-            "pending_index", "error", "created_at", "updated_at",
+            "pending_index", "error", "audit_anchor", "created_at", "updated_at",
         },
         "agent_steps": {
             "task_id", "idx", "tool", "args_json", "why", "status",

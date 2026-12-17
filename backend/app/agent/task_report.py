@@ -63,10 +63,20 @@ def _chain_summary(task: Dict[str, Any]) -> str:
     if not isinstance(chain, dict):
         return "未校验"
     if chain.get("valid"):
-        return f"通过（{int(chain.get('count', 0))} 条事件）"
-    broken = chain.get("broken_at")
-    reason = chain.get("reason") or "未知原因"
-    return f"失败（第 {broken} 条，{reason}）"
+        text = f"通过（{int(chain.get('count', 0))} 条事件）"
+    else:
+        broken = chain.get("broken_at")
+        reason = chain.get("reason") or "未知原因"
+        text = f"失败（第 {broken} 条，{reason}）"
+    anchor = chain.get("anchor")
+    if isinstance(anchor, dict) and anchor.get("enabled"):
+        if anchor.get("valid") is True:
+            text += " · 已锚定"
+        elif anchor.get("valid") is False:
+            text += f" · 锚定失败（{anchor.get('reason') or 'anchor mismatch'}）"
+        else:
+            text += " · 未锚定"
+    return text
 
 
 def render_task_report(task: Dict[str, Any], generated_at: Optional[float] = None) -> str:
