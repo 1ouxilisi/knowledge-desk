@@ -45,6 +45,7 @@ function taskMessageFields(task: AgentTask): Partial<Message> {
         : "任务已取消。";
   }
   return {
+    question: task.question,
     content: answer,
     task,
     planner: task.planner,
@@ -464,6 +465,7 @@ export default function App() {
           id: assistantId,
           role: "assistant",
           content: "",
+          question: text,
           stage:
             mode === "agent" || mode === "team" || mode === "task" ? null : "retrieve",
           streaming: true,
@@ -571,6 +573,21 @@ export default function App() {
       }, mode);
     },
     [messages, patch, mode, authMode, workspaceId, refreshTasks]
+  );
+
+  const submitFeedback = useCallback(
+    async (message: Message, verdict: "up" | "down", note: string) => {
+      const workspace = authMode === "ready" ? workspaceId ?? undefined : undefined;
+      await api.feedback({
+        question: message.question ?? "",
+        answer: message.content,
+        verdict,
+        note,
+        mode: message.mode ?? "",
+        workspace,
+      });
+    },
+    [authMode, workspaceId]
   );
 
   const stop = useCallback(() => {
@@ -703,6 +720,7 @@ export default function App() {
             onStop={stop}
             onTaskAction={actOnTask}
             onVerifyTaskAudit={verifyTaskAudit}
+            onFeedback={submitFeedback}
             taskHistory={taskHistory}
             taskTotal={taskTotal}
             taskCounts={taskCounts}

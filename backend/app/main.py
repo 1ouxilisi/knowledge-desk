@@ -56,6 +56,7 @@ from .config import settings
 from .db import Database, default_db_path
 from .followup import retrieval_query as rewrite_followup_query
 from .idempotency import IdempotencyStore, default_limit, default_ttl_seconds
+from . import feedback as feedback_mod
 from . import lexicon
 from .ingest import UnsupportedFile, parse_upload
 from .limits import LIMITER, client_key, token_from_env
@@ -352,6 +353,15 @@ warm_up()
 
 # ------------------------------------------------------------------ schemas
 
+class FeedbackRequest(BaseModel):
+    question: str = ""
+    answer: str = ""
+    verdict: str = ""
+    note: str = ""
+    workspace: Optional[str] = None
+    mode: str = ""
+
+
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     history: List[Dict[str, str]] = Field(default_factory=list)
@@ -546,6 +556,34 @@ def delete_document(doc_id: str, request: Request) -> Dict[str, Any]:
     if not store.remove_document(doc_id):
         raise HTTPException(404, "document not found")
     return {"deleted": doc_id}
+
+
+@app.post("/api/feedback")
+def submit_feedback(req: FeedbackRequest, request: Request) -> Dict[str, Any]:
+    """Record a reader's helpful / not-helpful verdict on an answer."""
+    principal = getattr(request.state, "principal", None) or {
+        "id": "demo",
+        "role": "admin",
+        "email": "demo@local",
+    }
+    workspace_id = req.workspace or _default_workspace_id
+    _ensure_workspace(request, workspace_id)
+    try:
+        cleaned = feedback_mod.validate_feedback(
+            req.verdict, req.question, req.answer, req.note
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return feedback_mod.create_feedback(
+        _task_database,
+        user_id=principal.get("id", ""),
+        workspace_id=workspace_id,
+        question=cleaned["question"],
+        answer=cleaned["answer_excerpt"],
+        verdict=cleaned["verdict"],
+        note=cleaned["note"],
+        mode=req.mode,
+    )
 
 
 @app.post("/api/chat")

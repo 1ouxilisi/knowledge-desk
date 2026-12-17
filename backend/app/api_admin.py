@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from . import auth as auth_mod
 from . import lexicon as lexicon_mod
 from . import quota as quota_mod
+from . import feedback as feedback_mod
 from .audit_report import render_audit_csv
 from .config import settings
 from .db import Database
@@ -209,6 +210,54 @@ def put_lexicon(
         "max_terms": lexicon_mod.MAX_TERMS,
         "rebuilt_workspaces": len(workspaces),
     }
+
+
+@router.get("/feedback")
+def feedback_list(
+    verdict: str = "",
+    q: str = "",
+    limit: int = 50,
+    offset: int = 0,
+    user: auth_mod.User = Depends(require_admin),
+) -> Dict[str, Any]:
+    st = state()
+    safe_limit = max(1, min(int(limit), 200))
+    try:
+        result = feedback_mod.query_feedback(
+            st.db, verdict=verdict, q=q, limit=safe_limit, offset=max(0, offset)
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    # The public listing stays at 200 rows; export has its own 5000-row cap.
+    result["limit"] = safe_limit
+    return result
+
+
+@router.get("/feedback/export.csv")
+def feedback_export(
+    verdict: str = "",
+    q: str = "",
+    user: auth_mod.User = Depends(require_admin),
+) -> Response:
+    st = state()
+    try:
+        result = feedback_mod.query_feedback(
+            st.db, verdict=verdict, q=q, limit=feedback_mod.MAX_EXPORT + 1, offset=0
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    items = result["items"][: feedback_mod.MAX_EXPORT]
+    truncated = result["total"] > feedback_mod.MAX_EXPORT
+    body = "\ufeff" + feedback_mod.render_feedback_csv(items)
+    return Response(
+        content=body.encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="answer_feedback.csv"',
+            "X-Feedback-Count": str(len(items)),
+            "X-Feedback-Truncated": "true" if truncated else "false",
+        },
+    )
 
 
 @router.get("/quota")

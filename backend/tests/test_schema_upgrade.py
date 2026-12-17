@@ -59,6 +59,10 @@ def test_fresh_database_has_every_declared_column(tmp_path):
         "users": {"id", "email", "password_hash", "role", "created_at", "last_login_at"},
         "sessions": {"token", "user_id", "created_at", "expires_at"},
         "user_daily_usage": {"user_id", "day", "requests", "updated_at"},
+        "answer_feedback": {
+            "id", "created_at", "user_id", "workspace_id", "question",
+            "answer_excerpt", "verdict", "note", "mode",
+        },
         "stream_idempotency": {"request_id", "events_json", "created_at"},
         "workspace_members": {"workspace_id", "user_id", "created_at"},
         "settings": {"key", "value"},
@@ -143,4 +147,22 @@ def test_stream_idempotency_table_is_added_when_upgrading_from_v12(tmp_path):
     upgraded = Database(path)
     columns = {row[1] for row in upgraded.query("PRAGMA table_info(stream_idempotency)")}
     assert columns == {"request_id", "events_json", "created_at"}
+    assert upgraded.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION
+
+
+def test_answer_feedback_table_is_added_when_upgrading_from_v13(tmp_path):
+    path = tmp_path / "feedback-upgrade.db"
+    Database(path)
+    conn = sqlite3.connect(path)
+    conn.execute("DROP TABLE answer_feedback")
+    conn.execute("PRAGMA user_version=13")
+    conn.commit()
+    conn.close()
+
+    upgraded = Database(path)
+    columns = {row[1] for row in upgraded.query("PRAGMA table_info(answer_feedback)")}
+    assert columns == {
+        "id", "created_at", "user_id", "workspace_id", "question",
+        "answer_excerpt", "verdict", "note", "mode",
+    }
     assert upgraded.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION

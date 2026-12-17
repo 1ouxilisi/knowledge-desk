@@ -193,6 +193,7 @@ export type Message = {
   id: string;
   role: "user" | "assistant";
   content: string;
+  question?: string;
   stage?: Stage | null;
   retrieved?: number;
   sources?: Source[];

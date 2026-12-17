@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   api,
   type AuditEntry,
+  type FeedbackEntry,
   type Member,
   type QuotaItem,
   type QuotaSnapshot,
@@ -34,7 +35,7 @@ const ACTION_LABEL: Record<string, string> = {
   "lexicon.update": "更新领域词典",
 };
 
-const TABS = ["成员", "审计", "备份"] as const;
+const TABS = ["成员", "反馈", "审计", "备份"] as const;
 
 export default function Settings({ user, onClose, onSignedOut }: Props) {
   const [tab, setTab] = useState<(typeof TABS)[number]>("成员");
@@ -45,6 +46,12 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
   const [auditQuery, setAuditQuery] = useState("");
   const [auditAction, setAuditAction] = useState("");
   const [auditOffset, setAuditOffset] = useState(0);
+  const [feedback, setFeedback] = useState<FeedbackEntry[]>([]);
+  const [feedbackTotal, setFeedbackTotal] = useState(0);
+  const [feedbackCounts, setFeedbackCounts] = useState({ up: 0, down: 0 });
+  const [feedbackVerdict, setFeedbackVerdict] = useState("");
+  const [feedbackQuery, setFeedbackQuery] = useState("");
+  const [feedbackOffset, setFeedbackOffset] = useState(0);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [workspaceAccess, setWorkspaceAccess] = useState<Record<string, string[]>>({});
   const [myQuota, setMyQuota] = useState<QuotaSnapshot | null>(null);
@@ -65,12 +72,13 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
       const me = await api.me();
       setMyQuota(me.quota ?? null);
       if (isAdmin) {
-        const [m, a, w, q, lx] = await Promise.all([
+        const [m, a, w, q, lx, f] = await Promise.all([
           api.members(),
           api.audit(150),
           api.workspaces(),
           api.quota(),
           api.lexicon(),
+          api.adminFeedback(50),
         ]);
         setMembers(m.items);
         setAudit(a.items);
@@ -82,6 +90,10 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
         setQuotaLimit(q.limit);
         setLexiconText(lx.terms.join(", "));
         setLexiconMax(lx.max_terms);
+        setFeedback(f.items);
+        setFeedbackTotal(f.total);
+        setFeedbackCounts(f.counts);
+        setFeedbackOffset(0);
         const entries = await Promise.all(
           w.items.map(async (ws) => {
             const access = await api.workspaceMembers(ws.id);
@@ -111,6 +123,22 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
       setAuditTotal(result.total);
       setAuditActions(result.actions);
       setAuditOffset(offset);
+    } catch (error) {
+      setNote({ kind: "err", text: (error as Error).message });
+    }
+  }
+
+  async function loadFeedback(offset: number) {
+    try {
+      const result = await api.adminFeedback(50, {
+        q: feedbackQuery,
+        verdict: feedbackVerdict,
+        offset,
+      });
+      setFeedback(result.items);
+      setFeedbackTotal(result.total);
+      setFeedbackCounts(result.counts);
+      setFeedbackOffset(offset);
     } catch (error) {
       setNote({ kind: "err", text: (error as Error).message });
     }
@@ -414,6 +442,123 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
               >
                 退出登录
               </button>
+            </div>
+          )}
+
+          {tab === "反馈" && (
+            <div className="space-y-3">
+              {!isAdmin && <p className="text-[11px] text-ink-400">仅管理员可查看回答反馈。</p>}
+              {isAdmin && (
+                <>
+                  <p className="text-[10px] text-ink-400">
+                    来自回答下方的「有帮助 / 没帮助」按钮；累计有帮助 {feedbackCounts.up} 条、没帮助{" "}
+                    {feedbackCounts.down} 条，当前筛选命中 {feedbackTotal} 条。反馈保存在 SQLite 并随备份走。
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      value={feedbackQuery}
+                      onChange={(event) => setFeedbackQuery(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") void loadFeedback(0);
+                      }}
+                      placeholder="搜索问题 / 回答 / 备注"
+                      className="min-w-[160px] flex-1 rounded border border-slate-200 px-2 py-1.5 text-[11px] outline-none focus:border-accent-400"
+                    />
+                    <select
+                      value={feedbackVerdict}
+                      onChange={(event) => setFeedbackVerdict(event.target.value)}
+                      className="rounded border border-slate-200 px-2 py-1.5 text-[11px]"
+                    >
+                      <option value="">全部反馈</option>
+                      <option value="up">有帮助</option>
+                      <option value="down">没帮助</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => void loadFeedback(0)}
+                      className="rounded bg-ink-900 px-3 py-1.5 text-[11px] text-white"
+                    >
+                      筛选
+                    </button>
+                    <a
+                      href={api.feedbackExportUrl({ q: feedbackQuery, verdict: feedbackVerdict })}
+                      className="rounded border border-slate-200 px-3 py-1.5 text-[11px] text-ink-600 hover:bg-slate-50"
+                    >
+                      导出 CSV
+                    </a>
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] text-ink-400">
+                    <span>
+                      {feedback.length > 0
+                        ? `第 ${feedbackOffset + 1}–${feedbackOffset + feedback.length} 条 / 共 ${feedbackTotal} 条`
+                        : "暂无反馈"}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={feedbackOffset <= 0}
+                        onClick={() => void loadFeedback(Math.max(0, feedbackOffset - 50))}
+                        className="rounded border border-slate-200 px-2 py-0.5 disabled:opacity-40"
+                      >
+                        上一页
+                      </button>
+                      <button
+                        type="button"
+                        disabled={feedbackOffset + 50 >= feedbackTotal}
+                        onClick={() => void loadFeedback(feedbackOffset + 50)}
+                        className="rounded border border-slate-200 px-2 py-0.5 disabled:opacity-40"
+                      >
+                        下一页
+                      </button>
+                    </div>
+                  </div>
+                  <ul className="space-y-2">
+                    {feedback.map((item) => (
+                      <li key={item.id} className="rounded border border-slate-100 bg-slate-50/60 px-3 py-2">
+                        <div className="flex flex-wrap items-center gap-2 text-[10px] text-ink-400">
+                          <span
+                            className={
+                              item.verdict === "up"
+                                ? "rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-600"
+                                : "rounded bg-red-50 px-1.5 py-0.5 text-red-500"
+                            }
+                          >
+                            {item.verdict === "up" ? "有帮助" : "没帮助"}
+                          </span>
+                          <span className="font-mono">
+                            {new Date(item.at * 1000).toLocaleString("zh-CN", {
+                              month: "2-digit",
+                              day: "2-digit",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </span>
+                          {item.mode && <span>模式 {item.mode}</span>}
+                          {item.workspace_id && <span>工作区 {item.workspace_id}</span>}
+                        </div>
+                        <p className="mt-1.5 text-[12px] font-medium text-ink-700">
+                          {item.question.length > 200
+                            ? `${item.question.slice(0, 200)}…`
+                            : item.question}
+                        </p>
+                        <p className="mt-1 break-words text-[11px] leading-relaxed text-ink-500">
+                          {item.answer_excerpt.length > 360
+                            ? `${item.answer_excerpt.slice(0, 360)}…`
+                            : item.answer_excerpt}
+                        </p>
+                        {item.note && (
+                          <p className="mt-1.5 rounded bg-amber-50 px-2 py-1 text-[11px] text-amber-700">
+                            反馈备注：{item.note}
+                          </p>
+                        )}
+                      </li>
+                    ))}
+                    {feedback.length === 0 && (
+                      <p className="text-[11px] text-ink-300">暂无反馈。</p>
+                    )}
+                  </ul>
+                </>
+              )}
             </div>
           )}
 

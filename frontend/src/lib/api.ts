@@ -38,6 +38,18 @@ export type Member = { id: string; email: string; role: string; created_at: numb
 
 export type WorkspaceMember = { user_id: string; email: string; created_at: number };
 
+export type FeedbackEntry = {
+  id: number;
+  at: number;
+  user_id: string;
+  workspace_id: string;
+  question: string;
+  answer_excerpt: string;
+  verdict: "up" | "down";
+  note: string;
+  mode: string;
+};
+
 export type AuditEntry = { at: number; user_id?: string; action: string; target: string; detail: string };
 
 export class ApiError extends Error {
@@ -174,6 +186,43 @@ export const api = {
       offset: number;
       actions: string[];
     }>(`/api/admin/audit?${params.toString()}`);
+  },
+  feedback: (payload: {
+    question: string;
+    answer: string;
+    verdict: "up" | "down";
+    note?: string;
+    mode?: string;
+    workspace?: string;
+  }) =>
+    request<{ ok: boolean; id: number }>("/api/feedback", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  adminFeedback: (
+    limit = 50,
+    filters?: { q?: string; verdict?: string; offset?: number }
+  ) => {
+    const params = new URLSearchParams({
+      limit: String(limit),
+      offset: String(filters?.offset ?? 0),
+    });
+    if (filters?.q?.trim()) params.set("q", filters.q.trim());
+    if (filters?.verdict) params.set("verdict", filters.verdict);
+    return request<{
+      items: FeedbackEntry[];
+      total: number;
+      limit: number;
+      offset: number;
+      counts: { up: number; down: number };
+    }>(`/api/admin/feedback?${params.toString()}`);
+  },
+  feedbackExportUrl: (filters?: { q?: string; verdict?: string }) => {
+    const params = new URLSearchParams();
+    if (filters?.q?.trim()) params.set("q", filters.q.trim());
+    if (filters?.verdict) params.set("verdict", filters.verdict);
+    const suffix = params.toString();
+    return `/api/admin/feedback/export.csv${suffix ? `?${suffix}` : ""}`;
   },
   auditExportUrl: (filters?: { q?: string; action?: string }) => {
     const params = new URLSearchParams();
