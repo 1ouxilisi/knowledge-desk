@@ -45,7 +45,7 @@ from .agent.runtime import (
     TaskRuntime,
     recover_running_tasks,
 )
-from .agent.task_report import render_task_report, render_tasks_csv
+from .agent.task_report import render_notes_csv, render_task_report, render_tasks_csv
 from .auth import ensure_bootstrap_admin
 from .config import settings
 from .db import Database, default_db_path
@@ -1001,6 +1001,31 @@ def list_agent_notes(
         "limit": limit,
         "offset": offset,
     }
+
+
+@app.get("/api/agent/notes/export.csv")
+def export_agent_notes_csv(
+    workspace: Optional[str] = None,
+    q: Optional[str] = Query(default=None, max_length=100),
+) -> Response:
+    """Download the currently filtered saved notes as UTF-8 CSV with BOM."""
+    workspace_id = workspace or _default_workspace_id
+    limit = 5000
+    items = TASK_STORE.list_notes(
+        workspace_id, limit=limit, offset=0, query=q or ""
+    )
+    total = TASK_STORE.count_notes(workspace_id, q or "")
+    return Response(
+        content="\ufeff" + render_notes_csv(items),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": (
+                'attachment; filename="knowledge-desk-notes.csv"'
+            ),
+            "X-Note-Count": str(total),
+            "X-Note-Truncated": "true" if total > limit else "false",
+        },
+    )
 
 
 @app.patch("/api/agent/notes/{note_id}")

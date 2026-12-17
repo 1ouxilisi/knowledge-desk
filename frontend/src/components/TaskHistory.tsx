@@ -15,6 +15,7 @@ type Props = {
   noteLoadingMore?: boolean;
   onNoteQueryChange: (value: string) => void;
   onNoteLoadMore: () => void;
+  noteExportHref: string;
   notes: AgentNote[];
   onOpen: (taskId: string) => void;
   onDelete: (taskId: string) => void;
@@ -64,6 +65,7 @@ export default function TaskHistory({
   noteLoadingMore,
   onNoteQueryChange,
   onNoteLoadMore,
+  noteExportHref,
   notes,
   onOpen,
   onDelete,
@@ -193,6 +195,14 @@ export default function TaskHistory({
             <span className="font-mono text-[9px] text-ink-300">
               {notes.length < noteTotalCount ? `${notes.length}/${noteTotalCount} 条` : `${noteTotalCount} 条`}
             </span>
+            <a
+              href={noteExportHref}
+              download="knowledge-desk-notes.csv"
+              title="导出当前筛选笔记（CSV）"
+              className="ml-auto text-[10px] text-accent-600 hover:text-accent-500"
+            >
+              导出 CSV
+            </a>
           </div>
           <input
             value={noteQuery}

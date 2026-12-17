@@ -446,7 +446,7 @@ class AgentTaskStore:
         return note_id
 
     _NOTE_SELECT = (
-        "SELECT n.id, n.content, n.task_id, n.created_at, n.updated_at, "
+        "SELECT n.id, n.workspace_id, n.content, n.task_id, n.created_at, n.updated_at, "
         "t.question AS source_question, t.status AS source_status "
         "FROM agent_notes n "
         "LEFT JOIN agent_tasks t ON t.id=n.task_id AND t.workspace_id=n.workspace_id"

@@ -226,3 +226,34 @@ def render_tasks_csv(items: List[Dict[str, Any]]) -> str:
             _csv_safe(item.get("answer", "")),
         ])
     return buffer.getvalue()
+
+
+_NOTE_CSV_COLUMNS = [
+    "note_id",
+    "workspace",
+    "content",
+    "source_task_id",
+    "source_question",
+    "source_status",
+    "created_at",
+    "updated_at",
+]
+
+
+def render_notes_csv(items: List[Dict[str, Any]]) -> str:
+    """Render saved notes (with source task metadata) as safe CSV text."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\r\n")
+    writer.writerow(_NOTE_CSV_COLUMNS)
+    for item in items:
+        writer.writerow([
+            _csv_safe(item.get("id", "")),
+            _csv_safe(item.get("workspace_id", "") or item.get("workspace", "")),
+            _csv_safe(item.get("content", "")),
+            _csv_safe(item.get("task_id", "")),
+            _csv_safe(item.get("source_question", "") or ""),
+            _csv_safe(item.get("source_status", "") or ""),
+            _csv_safe(_when(item.get("created_at"))),
+            _csv_safe(_when(item.get("updated_at") or item.get("created_at"))),
+        ])
+    return buffer.getvalue()

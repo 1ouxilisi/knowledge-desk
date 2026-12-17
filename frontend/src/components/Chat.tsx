@@ -27,6 +27,7 @@ type Props = {
   onNoteQueryChange: (value: string) => void;
   onNoteLoadMore: () => void;
   exportHref: string;
+  noteExportHref: string;
   notes: AgentNote[];
   onOpenTask: (taskId: string) => void;
   onDeleteTask: (taskId: string) => void;
@@ -100,6 +101,7 @@ export default function Chat({
   onNoteQueryChange,
   onNoteLoadMore,
   exportHref,
+  noteExportHref,
   notes,
   onOpenTask,
   onDeleteTask,
@@ -144,6 +146,7 @@ export default function Chat({
               noteLoadingMore={noteLoadingMore}
               onNoteQueryChange={onNoteQueryChange}
               onNoteLoadMore={onNoteLoadMore}
+              noteExportHref={noteExportHref}
               notes={notes}
               onOpen={onOpenTask}
               onDelete={onDeleteTask}

@@ -15,7 +15,7 @@ from app.agent.runtime import (
     TaskRuntime,
     recover_running_tasks,
 )
-from app.agent.task_report import render_task_report, render_tasks_csv
+from app.agent.task_report import render_notes_csv, render_task_report, render_tasks_csv
 from app.db import Database
 from app.main import app
 from app.rag.llm import MockProvider
@@ -1031,3 +1031,66 @@ def test_task_search_matches_answer_and_id_with_status_counts() -> None:
     assert missing["counts"]["all"] == 0 and missing["counts"]["completed"] == 0
     global_counts = client.get("/api/metrics").json()["agent_tasks"]
     assert "all" in global_counts and global_counts["all"] >= 3
+
+
+def test_notes_csv_export_respects_query_and_includes_source() -> None:
+    import csv
+    import io
+
+    client = TestClient(app)
+    token = f"笔记导出{int(time.time() * 1000)}"
+    created = client.post(
+        "/api/agent/tasks", json={"message": f"记一条笔记：{token} 核验"}
+    ).json()
+    assert client.post(
+        f"/api/agent/tasks/{created['task_id']}/approve", json={"approved": True}
+    ).status_code == 200
+    other = client.post(
+        "/api/agent/tasks", json={"message": "记一条笔记：其他搜索词"}
+    ).json()
+    assert client.post(
+        f"/api/agent/tasks/{other['task_id']}/approve", json={"approved": True}
+    ).status_code == 200
+    response = client.get("/api/agent/notes/export.csv", params={"q": token})
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/csv")
+    assert "attachment" in response.headers["content-disposition"]
+    assert response.headers["x-note-count"] == "1"
+    assert response.headers["x-note-truncated"] == "false"
+    assert response.content.startswith(b"\xef\xbb\xbf")
+    rows = list(csv.DictReader(io.StringIO(response.content.decode("utf-8-sig"))))
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["content"].endswith("核验")
+    assert row["source_task_id"] == created["task_id"]
+    assert row["source_question"] == f"记一条笔记：{token} 核验"
+    assert row["source_status"] == "completed"
+    assert row["workspace"] == "default"
+    assert "UTC" in row["created_at"]
+    assert client.get("/api/agent/notes/export.csv", params={"q": "x" * 101}).status_code == 422
+    missing = client.get("/api/agent/notes/export.csv", params={"q": token, "workspace": "other"})
+    assert missing.headers["x-note-count"] == "0"
+    assert len(list(csv.DictReader(io.StringIO(missing.content.decode("utf-8-sig"))))) == 0
+
+
+def test_notes_csv_export_neutralizes_formulas_and_handles_orphans() -> None:
+    import csv
+    import io
+
+    text = render_notes_csv([{
+        "id": "note-1",
+        "workspace_id": "ws-a",
+        "content": "=CMD(\"打开\")\n第二行",
+        "task_id": "task-gone",
+        "source_question": "",
+        "source_status": None,
+        "created_at": 1700000000,
+        "updated_at": 1700000001,
+    }])
+    rows = list(csv.DictReader(io.StringIO(text)))
+    assert rows[0]["content"].startswith("'=CMD")
+    assert "\n第二行" in rows[0]["content"]
+    assert rows[0]["source_task_id"] == "task-gone"
+    assert rows[0]["source_question"] == ""
+    assert rows[0]["source_status"] == ""
+    assert rows[0]["updated_at"] == "2023-11-14 22:13:21 UTC"

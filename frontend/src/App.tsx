@@ -689,6 +689,13 @@ export default function App() {
               const query = params.toString();
               return `/api/agent/tasks/export.csv${query ? `?${query}` : ""}`;
             })()}
+            noteExportHref={(() => {
+              const params = new URLSearchParams();
+              if (authMode === "ready" && workspaceId) params.set("workspace", workspaceId);
+              if (noteQuery.trim()) params.set("q", noteQuery.trim());
+              const query = params.toString();
+              return `/api/agent/notes/export.csv${query ? `?${query}` : ""}`;
+            })()}
             onRefreshTasks={refreshPanel}
             onLoadMoreTasks={loadMoreTasks}
             hasDocuments={authMode === "ready" ? docs.length > 0 : undefined}
