@@ -771,3 +771,47 @@ def test_note_editing_persists_and_respects_workspace(tmp_path) -> None:
     assert client.patch(
         "/api/agent/notes/not-a-note", json={"content": "无"}
     ).status_code == 404
+
+
+def test_task_list_offset_pagination_and_filtered_total() -> None:
+    client = TestClient(app)
+    token = f"分页{int(time.time() * 1000)}"
+    ids = []
+    for index in range(3):
+        response = client.post(
+            "/api/agent/tasks",
+            json={"message": f"记一条笔记：{token} {index}"},
+        )
+        assert response.status_code == 200
+        ids.append(response.json()["task_id"])
+    first = client.get(
+        "/api/agent/tasks", params={"q": token, "limit": 2, "offset": 0}
+    ).json()
+    assert first["total"] == 3
+    assert first["limit"] == 2 and first["offset"] == 0
+    assert len(first["items"]) == 2
+    assert first["items"][0]["task_id"] == ids[-1]
+    second = client.get(
+        "/api/agent/tasks", params={"q": token, "limit": 2, "offset": 2}
+    ).json()
+    assert second["total"] == 3
+    assert [item["task_id"] for item in second["items"]] == [ids[0]]
+    empty = client.get(
+        "/api/agent/tasks", params={"q": token, "limit": 2, "offset": 3}
+    ).json()
+    assert empty["items"] == [] and empty["total"] == 3
+    filtered = client.get(
+        "/api/agent/tasks",
+        params={"q": token, "status": "awaiting_approval", "limit": 1, "offset": 0},
+    ).json()
+    assert filtered["total"] == 3 and len(filtered["items"]) == 1
+    cancelled = client.get(
+        "/api/agent/tasks", params={"q": token, "status": "cancelled"}
+    ).json()
+    assert cancelled["total"] == 0 and cancelled["items"] == []
+    assert client.get(
+        "/api/agent/tasks", params={"offset": -1}
+    ).status_code == 422
+    assert client.get(
+        "/api/agent/tasks", params={"offset": 10001}
+    ).status_code == 422

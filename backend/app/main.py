@@ -826,19 +826,25 @@ def create_agent_task(req: ChatRequest) -> Dict[str, Any]:
 def list_agent_tasks(
     workspace: Optional[str] = None,
     limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=10000),
     status: Optional[Literal[
         "running", "awaiting_approval", "completed", "cancelled", "failed"
     ]] = None,
     q: Optional[str] = Query(default=None, max_length=100),
 ) -> Dict[str, Any]:
-    """Recent durable tasks, newest first; supports status and question filters."""
+    """Recent durable tasks, newest first; supports filters and offset paging."""
+    workspace_id = workspace or _default_workspace_id
     return {
         "items": TASK_STORE.list_tasks(
-            workspace or _default_workspace_id,
+            workspace_id,
             limit,
             status=status or "",
             query=q or "",
-        )
+            offset=offset,
+        ),
+        "total": TASK_STORE.count_tasks(workspace_id, status or "", q or ""),
+        "limit": limit,
+        "offset": offset,
     }
 
 

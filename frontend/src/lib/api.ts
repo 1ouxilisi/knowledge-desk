@@ -121,13 +121,22 @@ export const api = {
   listAgentTasks: (
     workspace?: string,
     limit = 20,
+    offset = 0,
     filters?: { status?: string; q?: string }
   ) => {
-    const params = new URLSearchParams({ limit: String(limit) });
+    const params = new URLSearchParams({
+      limit: String(limit),
+      offset: String(offset),
+    });
     if (workspace) params.set("workspace", workspace);
     if (filters?.status) params.set("status", filters.status);
     if (filters?.q) params.set("q", filters.q);
-    return request<{ items: AgentTaskSummary[] }>(`/api/agent/tasks?${params.toString()}`);
+    return request<{
+      items: AgentTaskSummary[];
+      total: number;
+      limit: number;
+      offset: number;
+    }>(`/api/agent/tasks?${params.toString()}`);
   },
   getAgentTask: (taskId: string) => request<AgentTask>(`/api/agent/tasks/${taskId}`),
   listAgentNotes: (workspace?: string) => {

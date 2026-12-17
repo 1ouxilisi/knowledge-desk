@@ -13,12 +13,15 @@ type Props = {
   onStop: () => void;
   onTaskAction: (messageId: string, taskId: string, action: TaskAction, comment?: string, approver?: string) => void;
   taskHistory: AgentTaskSummary[];
+  taskTotal: number;
+  taskLoadingMore: boolean;
   notes: AgentNote[];
   onOpenTask: (taskId: string) => void;
   onDeleteTask: (taskId: string) => void;
   onEditNote: (noteId: string, content: string) => void;
   onDeleteNote: (noteId: string) => void;
   onRefreshTasks: () => void;
+  onLoadMoreTasks: () => void;
   // 空库时不摆示例问题：那三条是讲 RAG 技术的，客户点了只会得到拒答，
   // 看起来像系统坏了。先等人上传东西。
   hasDocuments?: boolean;
@@ -71,12 +74,15 @@ export default function Chat({
   onStop,
   onTaskAction,
   taskHistory,
+  taskTotal,
+  taskLoadingMore,
   notes,
   onOpenTask,
   onDeleteTask,
   onEditNote,
   onDeleteNote,
   onRefreshTasks,
+  onLoadMoreTasks,
   hasDocuments,
 }: Props) {
   const [draft, setDraft] = useState("");
@@ -102,12 +108,15 @@ export default function Chat({
           {mode === "task" && (
             <TaskHistory
               items={taskHistory}
+              total={taskTotal}
+              loadingMore={taskLoadingMore}
               notes={notes}
               onOpen={onOpenTask}
               onDelete={onDeleteTask}
               onEditNote={onEditNote}
               onDeleteNote={onDeleteNote}
               onRefresh={onRefreshTasks}
+              onLoadMore={onLoadMoreTasks}
             />
           )}
 

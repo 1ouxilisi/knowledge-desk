@@ -3,12 +3,15 @@ import type { AgentNote, AgentTaskSummary } from "../lib/types";
 
 type Props = {
   items: AgentTaskSummary[];
+  total: number;
+  loadingMore?: boolean;
   notes: AgentNote[];
   onOpen: (taskId: string) => void;
   onDelete: (taskId: string) => void;
   onEditNote: (noteId: string, content: string) => void;
   onDeleteNote: (noteId: string) => void;
   onRefresh: () => void;
+  onLoadMore: () => void;
 };
 
 const STATUS_LABEL: Record<string, string> = {
@@ -36,7 +39,18 @@ function formatTime(seconds: number): string {
   });
 }
 
-export default function TaskHistory({ items, notes, onOpen, onDelete, onEditNote, onDeleteNote, onRefresh }: Props) {
+export default function TaskHistory({
+  items,
+  total,
+  loadingMore,
+  notes,
+  onOpen,
+  onDelete,
+  onEditNote,
+  onDeleteNote,
+  onRefresh,
+  onLoadMore,
+}: Props) {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -44,6 +58,7 @@ export default function TaskHistory({ items, notes, onOpen, onDelete, onEditNote
   if (items.length === 0 && notes.length === 0) return null;
 
   const keyword = query.trim().toLowerCase();
+  const totalCount = Math.max(total, items.length);
   const visible = items.filter(
     (item) =>
       (statusFilter === "all" || item.status === statusFilter) &&
@@ -56,7 +71,9 @@ export default function TaskHistory({ items, notes, onOpen, onDelete, onEditNote
       <div className="rounded-xl border border-slate-200/80 bg-white px-3 py-2.5">
       <div className="flex items-center gap-2">
         <span className="text-[11px] font-medium text-ink-600">最近任务</span>
-        <span className="font-mono text-[9px] text-ink-300">{items.length} 条</span>
+        <span className="font-mono text-[9px] text-ink-300">
+          {items.length < totalCount ? `${items.length}/${totalCount} 条` : `${totalCount} 条`}
+        </span>
         <button
           type="button"
           onClick={onRefresh}
@@ -85,8 +102,8 @@ export default function TaskHistory({ items, notes, onOpen, onDelete, onEditNote
           <option value="running">执行中</option>
         </select>
       </div>
-      <div className="mt-2 flex flex-col divide-y divide-slate-100">
-        {visible.slice(0, 8).map((item) => (
+      <div className="mt-2 flex max-h-[320px] flex-col divide-y divide-slate-100 overflow-y-auto">
+        {visible.map((item) => (
           <div key={item.task_id} className="flex items-center gap-2 py-1.5">
             <button
               type="button"
@@ -127,6 +144,18 @@ export default function TaskHistory({ items, notes, onOpen, onDelete, onEditNote
           <p className="py-2 text-center text-[10px] text-ink-300">没有匹配的任务</p>
         )}
       </div>
+      {totalCount > items.length && (
+        <div className="mt-1.5 flex justify-center">
+          <button
+            type="button"
+            disabled={loadingMore}
+            onClick={onLoadMore}
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[10px] text-ink-500 hover:bg-slate-50 disabled:opacity-50"
+          >
+            {loadingMore ? "加载中…" : `加载更多（还有 ${totalCount - items.length} 条）`}
+          </button>
+        </div>
+      )}
       </div>
       )}
 

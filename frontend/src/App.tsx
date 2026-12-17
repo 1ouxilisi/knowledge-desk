@@ -78,6 +78,8 @@ export default function App() {
   const [streaming, setStreaming] = useState(false);
   const [taskHistory, setTaskHistory] = useState<AgentTaskSummary[]>([]);
   const [notes, setNotes] = useState<AgentNote[]>([]);
+  const [taskTotal, setTaskTotal] = useState(0);
+  const [taskLoadingMore, setTaskLoadingMore] = useState(false);
   const [mode, setMode] = useState<ChatMode>("fast");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const abortRef = useRef<(() => void) | null>(null);
@@ -167,11 +169,34 @@ export default function App() {
         api.listAgentNotes(workspace),
       ]);
       setTaskHistory(taskPayload.items);
+      setTaskTotal(taskPayload.total ?? taskPayload.items.length);
       setNotes(notePayload.items);
     } catch {
       /* task history is auxiliary; keep the chat usable if it fails */
     }
   }, [authMode, workspaceId]);
+
+  const loadMoreTasks = useCallback(async () => {
+    if (taskLoadingMore || taskHistory.length >= taskTotal) return;
+    setTaskLoadingMore(true);
+    try {
+      const workspace = authMode === "ready" ? workspaceId ?? undefined : undefined;
+      const payload = await api.listAgentTasks(
+        workspace,
+        20,
+        taskHistory.length
+      );
+      setTaskHistory((prev) => {
+        const seen = new Set(prev.map((item) => item.task_id));
+        return [...prev, ...payload.items.filter((item) => !seen.has(item.task_id))];
+      });
+      setTaskTotal(payload.total ?? taskTotal);
+    } catch {
+      /* keep the currently loaded page */
+    } finally {
+      setTaskLoadingMore(false);
+    }
+  }, [authMode, workspaceId, taskHistory.length, taskTotal, taskLoadingMore]);
 
   useEffect(() => {
     if (authMode === "ready") void loadWorkspaces();
@@ -294,10 +319,11 @@ export default function App() {
         }
         return next;
       });
+      void refreshTasks();
     } catch {
       /* stale or already deleted: refresh will reconcile */
     }
-  }, []);
+  }, [refreshTasks]);
 
   const send = useCallback(
     (text: string) => {
@@ -553,12 +579,15 @@ export default function App() {
             onStop={stop}
             onTaskAction={actOnTask}
             taskHistory={taskHistory}
+            taskTotal={taskTotal}
+            taskLoadingMore={taskLoadingMore}
             notes={notes}
             onOpenTask={openTask}
             onDeleteTask={deleteTask}
             onEditNote={editNote}
             onDeleteNote={deleteNote}
             onRefreshTasks={refreshTasks}
+            onLoadMoreTasks={loadMoreTasks}
             hasDocuments={authMode === "ready" ? docs.length > 0 : undefined}
           />
         </main>

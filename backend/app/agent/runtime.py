@@ -189,24 +189,14 @@ class AgentTaskStore:
             "updated_at": task["updated_at"],
         }
 
-    def list_tasks(
-        self,
-        workspace_id: str,
-        limit: int = 20,
-        status: str = "",
-        query: str = "",
-    ) -> List[Dict[str, Any]]:
-        sql = (
-            "SELECT t.id, t.workspace_id, t.rerun_of, t.question, t.planner, t.status, t.stopped, "
-            "t.answer, t.created_at, t.updated_at, "
-            "(SELECT COUNT(*) FROM agent_steps s WHERE s.task_id=t.id) AS total_steps, "
-            "(SELECT COUNT(*) FROM agent_steps s WHERE s.task_id=t.id AND s.status='done') AS done_steps, "
-            "(SELECT tool FROM agent_steps s WHERE s.task_id=t.id AND s.status='awaiting_approval' LIMIT 1) AS pending_tool "
-            "FROM agent_tasks t WHERE t.workspace_id=?"
-        )
+    @staticmethod
+    def _task_filter(
+        workspace_id: str, status: str = "", query: str = ""
+    ) -> tuple[str, List[Any]]:
+        clause = " WHERE t.workspace_id=?"
         params: List[Any] = [workspace_id]
         if status:
-            sql += " AND t.status=?"
+            clause += " AND t.status=?"
             params.append(status)
         if query.strip():
             escaped = (
@@ -215,10 +205,38 @@ class AgentTaskStore:
                 .replace("%", "\\%")
                 .replace("_", "\\_")
             )
-            sql += " AND t.question LIKE ? ESCAPE '\\'"
+            clause += " AND t.question LIKE ? ESCAPE '\\'"
             params.append(f"%{escaped}%")
-        sql += " ORDER BY t.updated_at DESC, t.created_at DESC LIMIT ?"
-        params.append(limit)
+        return clause, params
+
+    def count_tasks(
+        self, workspace_id: str, status: str = "", query: str = ""
+    ) -> int:
+        clause, params = self._task_filter(workspace_id, status, query)
+        row = self.db.query_one(
+            f"SELECT COUNT(*) AS n FROM agent_tasks t{clause}", tuple(params)
+        )
+        return int(row["n"]) if row is not None else 0
+
+    def list_tasks(
+        self,
+        workspace_id: str,
+        limit: int = 20,
+        status: str = "",
+        query: str = "",
+        offset: int = 0,
+    ) -> List[Dict[str, Any]]:
+        clause, params = self._task_filter(workspace_id, status, query)
+        sql = (
+            "SELECT t.id, t.workspace_id, t.rerun_of, t.question, t.planner, t.status, t.stopped, "
+            "t.answer, t.created_at, t.updated_at, "
+            "(SELECT COUNT(*) FROM agent_steps s WHERE s.task_id=t.id) AS total_steps, "
+            "(SELECT COUNT(*) FROM agent_steps s WHERE s.task_id=t.id AND s.status='done') AS done_steps, "
+            "(SELECT tool FROM agent_steps s WHERE s.task_id=t.id AND s.status='awaiting_approval' LIMIT 1) AS pending_tool "
+            f"FROM agent_tasks t{clause} ORDER BY t.updated_at DESC, t.created_at DESC "
+            "LIMIT ? OFFSET ?"
+        )
+        params.extend([limit, offset])
         rows = self.db.query(sql, tuple(params))
         return [
             {
