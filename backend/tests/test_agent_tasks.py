@@ -384,3 +384,44 @@ def test_task_events_record_lifecycle_and_cascade(tmp_path) -> None:
 
     assert store.delete(task_id) is None  # delete() returns None; API wraps it
     assert store.events(task_id) == []
+
+
+def test_approval_comment_persists_in_step_event_and_api(tmp_path) -> None:
+    _db, _store, kb, runtime = _runtime(tmp_path)
+    task = runtime.create(kb, "记一条笔记：审批意见留档")
+    done = runtime.approve(
+        task["task_id"], kb, approved=True, comment="  已核对内容与来源  ",
+    )
+    assert done["status"] == "completed"
+    assert done["steps"][0]["approval_note"] == "已核对内容与来源"
+    assert done["events"][2]["event"] == "approved"
+    assert done["events"][2]["detail"] == "save_note @step 0 · 已核对内容与来源"
+
+    rejected_task = runtime.create(kb, "记一条笔记：拒绝意见留档")
+    rejected = runtime.approve(
+        rejected_task["task_id"], kb, approved=False, comment="表述不准确，退回归档",
+    )
+    assert rejected["steps"][0]["approval_note"] == "表述不准确，退回归档"
+    assert rejected["events"][-1]["detail"] == (
+        "save_note @step 0 · 表述不准确，退回归档"
+    )
+    with pytest.raises(runtime_mod.TaskError):
+        runtime.approve(rejected_task["task_id"], kb, approved=False)
+
+    client = TestClient(app)
+    api_task = client.post(
+        "/api/agent/tasks", json={"message": "记一条笔记：API 意见校验"}
+    ).json()
+    too_long = client.post(
+        f"/api/agent/tasks/{api_task['task_id']}/approve",
+        json={"approved": True, "comment": "x" * 501},
+    )
+    assert too_long.status_code == 422
+    approved = client.post(
+        f"/api/agent/tasks/{api_task['task_id']}/approve",
+        json={"approved": True, "comment": "通过接口批准"},
+    )
+    assert approved.status_code == 200
+    body = approved.json()
+    assert body["steps"][0]["approval_note"] == "通过接口批准"
+    assert body["events"][2]["detail"].endswith("· 通过接口批准")

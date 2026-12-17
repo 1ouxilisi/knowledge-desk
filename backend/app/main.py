@@ -220,6 +220,7 @@ class ChatRequest(BaseModel):
 
 class TaskApprovalRequest(BaseModel):
     approved: bool = True
+    comment: str = Field(default="", max_length=500)
 
 
 def pick_store(workspace_id: Optional[str] = None):
@@ -812,7 +813,9 @@ def approve_agent_task(task_id: str, req: TaskApprovalRequest) -> Dict[str, Any]
     """Approve or reject the pending write operation, then resume the task."""
     kb = pick_store(_task_or_404(task_id)["workspace"])
     try:
-        return AGENT_TASKS.approve(task_id, kb, approved=req.approved)
+        return AGENT_TASKS.approve(
+            task_id, kb, approved=req.approved, comment=req.comment
+        )
     except TaskNotFound as exc:
         raise HTTPException(404, str(exc)) from exc
     except TaskConflict as exc:

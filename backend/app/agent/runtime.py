@@ -83,6 +83,7 @@ def _step_view(row: Dict[str, Any]) -> Dict[str, Any]:
         "status": row["status"],
         "attempts": row["attempts"],
         "approved": None if row["approved"] is None else bool(row["approved"]),
+        "approval_note": row["approval_note"] or "",
         "summary": row["summary"],
         "elapsed_ms": row["elapsed_ms"],
         "error": row["error"],
@@ -97,7 +98,7 @@ class AgentTaskStore:
         "pending_index", "error", "updated_at",
     }
     _STEP_FIELDS = {
-        "status", "attempts", "approved", "summary",
+        "status", "attempts", "approved", "approval_note", "summary",
         "elapsed_ms", "error", "updated_at",
     }
 
@@ -392,7 +393,13 @@ class TaskRuntime:
             self.store.add_event(task_id, "resumed", "process restart recovery")
             return self._advance_locked(task_id, kb)
 
-    def approve(self, task_id: str, kb: KnowledgeStore, approved: bool = True) -> Dict[str, Any]:
+    def approve(
+        self,
+        task_id: str,
+        kb: KnowledgeStore,
+        approved: bool = True,
+        comment: str = "",
+    ) -> Dict[str, Any]:
         with self._lock_for(task_id):
             task = self.store.get(task_id)
             if task is None:
@@ -402,23 +409,29 @@ class TaskRuntime:
             pending = task["pending"]
             if pending is None:
                 raise TaskConflict("没有待审批步骤")
+            note = (comment or "").strip()
+            if len(note) > 500:
+                raise TaskError("审批意见不能超过 500 字")
             idx = pending["index"]
+            detail = f"{pending['tool']} @step {idx}"
+            if note:
+                detail += f" · {note}"
             if approved:
                 self.store.update_step(
                     task_id, idx, approved=1, status="pending",
-                    summary="已批准，继续执行", error="",
+                    approval_note=note, summary="已批准，继续执行", error="",
                 )
                 self.store.update_task(task_id, status="running")
-                self.store.add_event(task_id, "approved", f"{pending['tool']} @step {idx}")
+                self.store.add_event(task_id, "approved", detail)
                 return self._advance_locked(task_id, kb)
             self.store.update_step(
                 task_id, idx, approved=0, status="rejected",
-                summary="人工拒绝，已取消", error="",
+                approval_note=note, summary="人工拒绝，已取消", error="",
             )
             self.store.update_task(
                 task_id, status="cancelled", stopped="approval_rejected", pending_index=idx,
             )
-            self.store.add_event(task_id, "rejected", f"{pending['tool']} @step {idx}")
+            self.store.add_event(task_id, "rejected", detail)
             return self.store.get(task_id)  # type: ignore[return-value]
 
     def retry(self, task_id: str, kb: KnowledgeStore) -> Dict[str, Any]:

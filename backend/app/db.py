@@ -23,7 +23,7 @@ import threading
 from pathlib import Path
 from typing import Optional
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # A column definition that can be appended to an existing table. Every column
 # in _SCHEMA is written in exactly this shape (name, type, optional default),
@@ -154,6 +154,7 @@ CREATE TABLE IF NOT EXISTS agent_steps (
     status     TEXT NOT NULL DEFAULT 'pending',
     attempts   INTEGER NOT NULL DEFAULT 0,
     approved   INTEGER,
+    approval_note TEXT NOT NULL DEFAULT '',
     summary    TEXT NOT NULL DEFAULT '',
     elapsed_ms INTEGER NOT NULL DEFAULT 0,
     error      TEXT NOT NULL DEFAULT '',

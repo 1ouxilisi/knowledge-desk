@@ -146,10 +146,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  approveAgentTask: (taskId: string, approved: boolean) =>
+  approveAgentTask: (taskId: string, approved: boolean, comment = "") =>
     request<AgentTask>(`/api/agent/tasks/${taskId}/approve`, {
       method: "POST",
-      body: JSON.stringify({ approved }),
+      body: JSON.stringify({ approved, comment }),
     }),
   resumeAgentTask: (taskId: string) =>
     request<AgentTask>(`/api/agent/tasks/${taskId}/resume`, { method: "POST" }),
