@@ -54,6 +54,7 @@ from .agent.task_report import (
 from .auth import ensure_bootstrap_admin, resolve_session
 from .config import settings
 from .db import Database, default_db_path
+from .followup import retrieval_query as rewrite_followup_query
 from .ingest import UnsupportedFile, parse_upload
 from .limits import LIMITER, client_key, token_from_env
 from .metrics import METRICS
@@ -548,11 +549,12 @@ def delete_document(doc_id: str, request: Request) -> Dict[str, Any]:
 @app.post("/api/chat")
 async def chat(req: ChatRequest, request: Request) -> StreamingResponse:
     _ensure_workspace(request, req.workspace or _default_workspace_id)
-    # Retrieval looks at the current question only. Folding the conversation
-    # history into the query would let the previous topic outvote the new one —
-    # the failure mode is a correct-looking answer to the wrong question.
-    # History is still passed to generation so follow-ups like "why?" resolve.
-    query = req.message.strip()
+    # Retrieval normally sees only the current question: folding all history
+    # into it lets the previous topic outvote a genuinely new question.  The
+    # one exception is a short, clearly elliptical follow-up ("那它呢 / 为什么"),
+    # for which the most recent non-follow-up user question is prepended.
+    # Assistant turns never enter retrieval; generation still sees history.
+    query = rewrite_followup_query(req.message, req.history)
     generation_question = _compose_question(req.message, req.history)
 
     # --- idempotency ------------------------------------------------------
@@ -707,7 +709,7 @@ def team(req: ChatRequest, request: Request) -> Dict[str, Any]:
     run = agent_team.run_team(
         pick_store(req.workspace),
         provider,
-        req.message.strip(),
+        rewrite_followup_query(req.message, req.history),
         generation_question=_compose_question(req.message, req.history),
     )
     elapsed = round((time.perf_counter() - started) * 1000)
@@ -741,7 +743,7 @@ async def agent_chat(req: ChatRequest, request: Request) -> StreamingResponse:
         event: tool   {"index", "tool", "args", "ok", "summary", "elapsed_ms"}
     """
     _ensure_workspace(request, req.workspace or _default_workspace_id)
-    query = req.message.strip()
+    query = rewrite_followup_query(req.message, req.history)
     generation_question = _compose_question(req.message, req.history)
 
     # Same idempotency contract as /api/chat. A tool-calling request is more
