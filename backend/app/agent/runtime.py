@@ -184,6 +184,19 @@ class AgentTaskStore:
             "pending": pending,
             "events": events,
             "audit_chain": self._verify_event_list(task_id, events),
+            "rerun_children": [
+                {
+                    "task_id": row["id"],
+                    "status": row["status"],
+                    "created_at": row["created_at"],
+                    "updated_at": row["updated_at"],
+                }
+                for row in self.db.query(
+                    "SELECT id, status, created_at, updated_at FROM agent_tasks "
+                    "WHERE rerun_of=? ORDER BY created_at DESC, id DESC",
+                    (task_id,),
+                )
+            ],
             "error": task["error"],
             "created_at": task["created_at"],
             "updated_at": task["updated_at"],
@@ -415,9 +428,16 @@ class AgentTaskStore:
         )
         return note_id
 
+    _NOTE_SELECT = (
+        "SELECT n.id, n.content, n.task_id, n.created_at, n.updated_at, "
+        "t.question AS source_question, t.status AS source_status "
+        "FROM agent_notes n "
+        "LEFT JOIN agent_tasks t ON t.id=n.task_id AND t.workspace_id=n.workspace_id"
+    )
+
     @staticmethod
     def _note_filter(workspace_id: str, query: str = "") -> tuple[str, List[Any]]:
-        clause = " WHERE workspace_id=?"
+        clause = " WHERE n.workspace_id=?"
         params: List[Any] = [workspace_id]
         if query.strip():
             escaped = (
@@ -426,14 +446,14 @@ class AgentTaskStore:
                 .replace("%", "\\%")
                 .replace("_", "\\_")
             )
-            clause += " AND content LIKE ? ESCAPE '\\'"
+            clause += " AND n.content LIKE ? ESCAPE '\\'"
             params.append(f"%{escaped}%")
         return clause, params
 
     def count_notes(self, workspace_id: str, query: str = "") -> int:
         clause, params = self._note_filter(workspace_id, query)
         row = self.db.query_one(
-            f"SELECT COUNT(*) AS n FROM agent_notes{clause}", tuple(params)
+            f"SELECT COUNT(*) AS n FROM agent_notes n{clause}", tuple(params)
         )
         return int(row["n"]) if row is not None else 0
 
@@ -445,10 +465,7 @@ class AgentTaskStore:
         query: str = "",
     ) -> List[Dict[str, Any]]:
         clause, params = self._note_filter(workspace_id, query)
-        sql = (
-            "SELECT id, content, task_id, created_at, updated_at FROM agent_notes"
-            f"{clause} ORDER BY updated_at DESC, created_at DESC"
-        )
+        sql = f"{self._NOTE_SELECT}{clause} ORDER BY n.updated_at DESC, n.created_at DESC"
         if limit is not None:
             sql += " LIMIT ? OFFSET ?"
             params.extend([limit, offset])
@@ -470,8 +487,8 @@ class AgentTaskStore:
             (content, _now(), note_id, workspace_id),
         )
         saved = self.db.query_one(
-            "SELECT id, content, task_id, created_at, updated_at FROM agent_notes WHERE id=?",
-            (note_id,),
+            f"{self._NOTE_SELECT} WHERE n.id=? AND n.workspace_id=?",
+            (note_id, workspace_id),
         )
         return dict(saved) if saved is not None else None
 

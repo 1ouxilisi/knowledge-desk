@@ -104,6 +104,12 @@ export type AgentTask = {
   workspace: string;
   request_id?: string;
   rerun_of?: string;
+  rerun_children?: Array<{
+    task_id: string;
+    status: string;
+    created_at: number;
+    updated_at: number;
+  }>;
   question: string;
   planner: string;
   status: TaskStatus;
@@ -142,6 +148,8 @@ export type AgentNote = {
   task_id: string;
   created_at: number;
   updated_at?: number;
+  source_question?: string | null;
+  source_status?: string | null;
 };
 
 export type TaskAction = "approve" | "reject" | "cancel" | "resume" | "retry" | "rerun";

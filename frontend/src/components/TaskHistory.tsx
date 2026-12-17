@@ -245,6 +245,26 @@ export default function TaskHistory({
                     <p className="whitespace-pre-wrap text-[11px] leading-relaxed text-ink-700">
                       {note.content}
                     </p>
+                    {note.task_id && (
+                      <div className="mt-0.5 flex min-w-0 items-center text-[9px] text-ink-300">
+                        {note.source_question ? (
+                          <button
+                            type="button"
+                            title={`打开来源任务 ${note.task_id}`}
+                            onClick={() => onOpen(note.task_id)}
+                            className="flex min-w-0 items-center gap-1 text-left text-accent-600 transition-colors hover:text-accent-500"
+                          >
+                            <span className="shrink-0">来源任务：</span>
+                            <span className="min-w-0 truncate">{note.source_question}</span>
+                            <span className="shrink-0 text-ink-300">
+                              · {STATUS_LABEL[note.source_status ?? ""] ?? note.source_status}
+                            </span>
+                          </button>
+                        ) : (
+                          <span>来源任务已删除</span>
+                        )}
+                      </div>
+                    )}
                     <div className="mt-1 flex items-center gap-2 font-mono text-[9px] text-ink-300">
                       <span>{note.id}</span>
                       {typeof note.updated_at === "number" &&

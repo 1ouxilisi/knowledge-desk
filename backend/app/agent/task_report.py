@@ -83,6 +83,12 @@ def render_task_report(task: Dict[str, Any], generated_at: Optional[float] = Non
         f"- 工作区：`{task.get('workspace', '') or 'default'}`",
         f"- 请求幂等键：`{task.get('request_id', '') or '—'}`",
         f"- 重跑自：`{task.get('rerun_of', '') or '—'}`",
+        "- 重跑子任务：{children}".format(
+            children=", ".join(
+                f"`{child.get('task_id', '')}` ({child.get('status', '') or '—'})"
+                for child in (task.get("rerun_children") or [])
+            ) or "—"
+        ),
         f"- 规划器：{task.get('planner', '') or '—'}",
         f"- 状态：{task.get('status', '') or '—'}",
         f"- 停止原因：{task.get('stopped', '') or '—'}",

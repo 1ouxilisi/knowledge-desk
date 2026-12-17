@@ -204,6 +204,7 @@ export default function Chat({
               key={message.id}
               message={message}
               onTaskAction={onTaskAction}
+              onOpenTask={onOpenTask}
             />
           ))}
           <div ref={bottomRef} />

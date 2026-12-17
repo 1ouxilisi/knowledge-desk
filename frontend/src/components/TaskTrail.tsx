@@ -5,6 +5,7 @@ type Props = {
   task: AgentTask;
   busy?: boolean;
   onAction: (action: TaskAction, comment?: string, approver?: string) => void;
+  onOpenTask?: (taskId: string) => void;
 };
 
 const STATUS_LABEL: Record<string, string> = {
@@ -70,7 +71,7 @@ function stepMark(status: string, index: number): string {
   return String(index + 1);
 }
 
-export default function TaskTrail({ task, busy, onAction }: Props) {
+export default function TaskTrail({ task, busy, onAction, onOpenTask }: Props) {
   const pendingContent =
     task.pending && typeof task.pending.args.content === "string"
       ? task.pending.args.content
@@ -89,12 +90,23 @@ export default function TaskTrail({ task, busy, onAction }: Props) {
           {task.planner === "llm" ? "模型规划" : "规则规划"}
         </span>
         {task.rerun_of && (
-          <span
-            title={`重跑自 ${task.rerun_of}`}
-            className="rounded bg-white px-1.5 py-px font-mono text-[9px] text-ink-400 ring-1 ring-slate-200"
-          >
-            重跑自 {task.rerun_of.slice(0, 6)}
-          </span>
+          onOpenTask ? (
+            <button
+              type="button"
+              title={`打开来源任务 ${task.rerun_of}`}
+              onClick={() => onOpenTask(task.rerun_of!)}
+              className="rounded bg-white px-1.5 py-px font-mono text-[9px] text-accent-600 ring-1 ring-slate-200 transition-colors hover:bg-accent-50"
+            >
+              重跑自 {task.rerun_of.slice(0, 6)}
+            </button>
+          ) : (
+            <span
+              title={`重跑自 ${task.rerun_of}`}
+              className="rounded bg-white px-1.5 py-px font-mono text-[9px] text-ink-400 ring-1 ring-slate-200"
+            >
+              重跑自 {task.rerun_of.slice(0, 6)}
+            </span>
+          )
         )}
         <span className="rounded bg-white px-1.5 py-px font-mono text-[9px] text-ink-400 ring-1 ring-slate-200">
           {doneCount}/{task.steps.length} 步
@@ -118,6 +130,24 @@ export default function TaskTrail({ task, busy, onAction }: Props) {
           导出报告
         </a>
       </div>
+
+      {task.rerun_children && task.rerun_children.length > 0 && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[9px] text-ink-400">
+          <span>后续重跑</span>
+          {task.rerun_children.map((child) => (
+            <button
+              key={child.task_id}
+              type="button"
+              disabled={!onOpenTask}
+              title={`打开重跑任务 ${child.task_id}`}
+              onClick={() => onOpenTask?.(child.task_id)}
+              className="rounded bg-white px-1.5 py-px font-mono text-[9px] text-accent-600 ring-1 ring-slate-200 transition-colors hover:bg-accent-50 disabled:text-ink-300"
+            >
+              {child.task_id.slice(0, 6)} · {STATUS_LABEL[child.status] ?? child.status}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="mt-2 flex flex-col gap-1.5">
         {task.steps.map((step) => (

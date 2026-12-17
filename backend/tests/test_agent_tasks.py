@@ -947,3 +947,43 @@ def test_note_list_api_filters_and_pagination() -> None:
     assert client.get("/api/agent/notes", params={"q": "x" * 101}).status_code == 422
     assert client.get("/api/agent/notes", params={"offset": -1}).status_code == 422
     assert client.get("/api/agent/notes", params={"limit": 101}).status_code == 422
+
+
+def test_note_rows_include_source_task_metadata(tmp_path) -> None:
+    db, store, kb, runtime = _runtime(tmp_path)
+    task = runtime.create(kb, "记一条笔记：可追溯的来源任务")
+    assert task["status"] == "awaiting_approval"
+    done = runtime.approve(task["task_id"], kb, approved=True)
+    assert done["status"] == "completed"
+    note = store.list_notes("")[0]
+    assert note["task_id"] == task["task_id"]
+    assert note["source_question"] == "记一条笔记：可追溯的来源任务"
+    assert note["source_status"] == "completed"
+    edited = store.update_note(note["id"], "", "可追溯的来源任务（已改）")
+    assert edited is not None
+    assert edited["source_question"] == "记一条笔记：可追溯的来源任务"
+    assert edited["source_status"] == "completed"
+    store.delete(task["task_id"])
+    orphan = store.list_notes("")[0]
+    assert orphan["task_id"] == task["task_id"]
+    assert not orphan["source_question"]
+    assert not orphan["source_status"]
+
+
+def test_task_detail_lists_rerun_children_and_report(tmp_path) -> None:
+    db, store, kb, runtime = _runtime(tmp_path)
+    source = runtime.create(kb, "知识库里有多少个片段")
+    assert source["rerun_children"] == []
+    child_a = runtime.rerun(source["task_id"], kb)
+    child_b = runtime.rerun(source["task_id"], kb)
+    loaded = store.get(source["task_id"])
+    child_ids = {child["task_id"] for child in loaded["rerun_children"]}
+    assert child_ids == {child_a["task_id"], child_b["task_id"]}
+    assert all(child["status"] == "completed" for child in loaded["rerun_children"])
+    report = render_task_report(loaded)
+    assert "重跑子任务：" in report
+    assert child_a["task_id"] in report and child_b["task_id"] in report
+    store.delete(child_a["task_id"])
+    remaining = store.get(source["task_id"])["rerun_children"]
+    assert [child["task_id"] for child in remaining] == [child_b["task_id"]]
+    assert "重跑子任务：—" in render_task_report(source)

@@ -8,9 +8,10 @@ import StageTrail from "./StageTrail";
 type Props = {
   message: Message;
   onTaskAction?: (messageId: string, taskId: string, action: TaskAction, comment?: string, approver?: string) => void;
+  onOpenTask?: (taskId: string) => void;
 };
 
-export default function MessageBubble({ message, onTaskAction }: Props) {
+export default function MessageBubble({ message, onTaskAction, onOpenTask }: Props) {
   if (message.role === "user") {
     return (
       <div className="flex justify-end">
@@ -31,6 +32,7 @@ export default function MessageBubble({ message, onTaskAction }: Props) {
             onAction={(action, comment, approver) =>
               onTaskAction?.(message.id, message.task!.task_id, action, comment, approver)
             }
+            onOpenTask={onOpenTask}
           />
         ) : message.team ? (
           <TeamTrail
