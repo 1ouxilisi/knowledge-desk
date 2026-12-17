@@ -56,6 +56,17 @@ def _quote(text: str) -> List[str]:
     return [f"> {line}".rstrip() for line in lines]
 
 
+def _chain_summary(task: Dict[str, Any]) -> str:
+    chain = task.get("audit_chain")
+    if not isinstance(chain, dict):
+        return "未校验"
+    if chain.get("valid"):
+        return f"通过（{int(chain.get('count', 0))} 条事件）"
+    broken = chain.get("broken_at")
+    reason = chain.get("reason") or "未知原因"
+    return f"失败（第 {broken} 条，{reason}）"
+
+
 def render_task_report(task: Dict[str, Any], generated_at: Optional[float] = None) -> str:
     """Return a self-contained Markdown report for one task."""
     now = generated_at if generated_at is not None else datetime.now(timezone.utc).timestamp()
@@ -75,6 +86,7 @@ def render_task_report(task: Dict[str, Any], generated_at: Optional[float] = Non
         f"- 创建时间：{_when(task.get('created_at'))}",
         f"- 更新时间：{_when(task.get('updated_at'))}",
         f"- 拒答：{'是' if task.get('refused') else '否'}",
+        f"- 审计链校验：{_chain_summary(task)}",
         f"- 错误：{task.get('error', '') or '—'}",
         f"- 报告生成时间：{_when(now)}",
         "",
@@ -141,14 +153,15 @@ def render_task_report(task: Dict[str, Any], generated_at: Optional[float] = Non
 
     lines.extend(["## 审计时间线", ""])
     if events:
-        lines.extend(["| 时间 | 事件 | 详情 |", "|---|---|---|"])
+        lines.extend(["| 时间 | 事件 | 详情 | 事件哈希 |", "|---|---|---|---|"])
         for event in events:
             name = str(event.get("event", "") or "")
             lines.append(
-                "| {at} | {event} | {detail} |".format(
+                "| {at} | {event} | {detail} | `{hash}` |".format(
                     at=_when(event.get("at")),
                     event=_cell(_EVENT_LABEL.get(name, name), 40),
                     detail=_cell(event.get("detail", ""), 400),
+                    hash=str(event.get("hash", "") or "")[:12] or "—",
                 )
             )
     else:

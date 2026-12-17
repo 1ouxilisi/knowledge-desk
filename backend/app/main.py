@@ -804,6 +804,13 @@ def list_agent_tasks(
     }
 
 
+@app.get("/api/agent/tasks/{task_id}/audit/verify")
+def verify_agent_task_audit(task_id: str) -> Dict[str, Any]:
+    """Verify the tamper-evident hash chain of a task's audit events."""
+    _task_or_404(task_id)
+    return TASK_STORE.verify_events(task_id)
+
+
 @app.get("/api/agent/tasks/{task_id}/report")
 def export_agent_task_report(task_id: str) -> Response:
     """Download a Markdown audit report with steps, approvals, evidence and events."""

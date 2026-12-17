@@ -78,6 +78,7 @@ export default function TaskTrail({ task, busy, onAction }: Props) {
   const [note, setNote] = useState("");
   const doneCount = task.steps.filter((step) => step.status === "done").length;
   const events = task.events ?? [];
+  const chain = task.audit_chain;
 
   return (
     <div className="mb-2.5 rounded-xl border border-slate-200/80 bg-slate-50/60 px-3 py-2.5">
@@ -164,8 +165,24 @@ export default function TaskTrail({ task, busy, onAction }: Props) {
 
       {events.length > 0 && (
         <details className="mt-2 rounded-lg border border-slate-100 bg-white/70 px-2.5 py-1.5">
-          <summary className="cursor-pointer text-[10px] text-ink-400">
-            执行审计 <span className="font-mono">{events.length}</span> 条
+          <summary className="flex cursor-pointer flex-wrap items-center gap-2 text-[10px] text-ink-400">
+            <span>
+              执行审计 <span className="font-mono">{events.length}</span> 条
+            </span>
+            {chain && (
+              <span
+                className={[
+                  "rounded px-1.5 py-px text-[9px]",
+                  chain.valid
+                    ? "bg-emerald-50 text-emerald-700"
+                    : "bg-red-50 text-red-600",
+                ].join(" ")}
+              >
+                {chain.valid
+                  ? "哈希链校验通过"
+                  : `哈希链异常（第 ${chain.broken_at ?? "?"} 条）`}
+              </span>
+            )}
           </summary>
           <div className="mt-1.5 flex flex-col gap-1">
             {events.map((event, index) => (
@@ -182,6 +199,14 @@ export default function TaskTrail({ task, busy, onAction }: Props) {
                 {event.detail && (
                   <span className="truncate font-mono text-[9px] text-ink-300">
                     {event.detail}
+                  </span>
+                )}
+                {event.hash && (
+                  <span
+                    title={event.hash}
+                    className="ml-auto shrink-0 font-mono text-[8px] text-ink-200"
+                  >
+                    {event.hash.slice(0, 10)}
                   </span>
                 )}
               </div>

@@ -104,6 +104,8 @@ class AgentTaskStore:
 
     def __init__(self, db: Database):
         self.db = db
+        self._event_lock = threading.Lock()
+        self._backfill_event_hashes()
 
     # ------------------------------------------------------------- create
 
@@ -163,6 +165,7 @@ class AgentTaskStore:
         steps = [_step_view(row) for row in self._steps(task_id)]
         contexts = _json_load(task["contexts_json"], [])
         pending = next((step for step in steps if step["status"] == "awaiting_approval"), None)
+        events = self.events(task_id)
         return {
             "task_id": task["id"],
             "workspace": task["workspace_id"],
@@ -176,7 +179,8 @@ class AgentTaskStore:
             "contexts": contexts,
             "steps": steps,
             "pending": pending,
-            "events": self.events(task_id),
+            "events": events,
+            "audit_chain": self._verify_event_list(task_id, events),
             "error": task["error"],
             "created_at": task["created_at"],
             "updated_at": task["updated_at"],
@@ -243,19 +247,90 @@ class AgentTaskStore:
     def delete(self, task_id: str) -> None:
         self.db.execute("DELETE FROM agent_tasks WHERE id=?", (task_id,))
 
+    @staticmethod
+    def _event_hash(
+        task_id: str, at: float, event: str, detail: str, prev_hash: str
+    ) -> str:
+        raw = f"{task_id}\n{float(at):.3f}\n{event}\n{detail}\n{prev_hash}"
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    def _backfill_event_hashes(self) -> None:
+        """Upgrade pre-v6 audit events into a hash chain without losing rows."""
+        with self._event_lock:
+            task_rows = self.db.query(
+                "SELECT DISTINCT task_id FROM agent_task_events WHERE hash=''"
+            )
+            for task_row in task_rows:
+                task_id = str(task_row["task_id"])
+                rows = self.db.query(
+                    "SELECT id, at, event, detail FROM agent_task_events "
+                    "WHERE task_id=? ORDER BY id",
+                    (task_id,),
+                )
+                prev = ""
+                for row in rows:
+                    digest = self._event_hash(
+                        task_id, row["at"], row["event"], row["detail"], prev
+                    )
+                    self.db.execute(
+                        "UPDATE agent_task_events SET prev_hash=?, hash=? WHERE id=?",
+                        (prev, digest, row["id"]),
+                    )
+                    prev = digest
+
     def add_event(self, task_id: str, event: str, detail: str = "") -> None:
-        self.db.execute(
-            "INSERT INTO agent_task_events(task_id, at, event, detail) VALUES (?,?,?,?)",
-            (task_id, _now(), event[:60], detail[:500]),
-        )
+        event = event[:60]
+        detail = detail[:500]
+        at = _now()
+        with self._event_lock:
+            previous = self.db.query_one(
+                "SELECT hash FROM agent_task_events WHERE task_id=? ORDER BY id DESC LIMIT 1",
+                (task_id,),
+            )
+            prev_hash = str(previous["hash"]) if previous is not None else ""
+            digest = self._event_hash(task_id, at, event, detail, prev_hash)
+            self.db.execute(
+                "INSERT INTO agent_task_events("
+                "task_id, at, event, detail, prev_hash, hash"
+                ") VALUES (?,?,?,?,?,?)",
+                (task_id, at, event, detail, prev_hash, digest),
+            )
 
     def events(self, task_id: str) -> List[Dict[str, Any]]:
         rows = self.db.query(
-            "SELECT at, event, detail FROM agent_task_events "
+            "SELECT at, event, detail, prev_hash, hash FROM agent_task_events "
             "WHERE task_id=? ORDER BY id",
             (task_id,),
         )
         return [dict(row) for row in rows]
+
+    def _verify_event_list(
+        self, task_id: str, events: List[Dict[str, Any]]
+    ) -> Dict[str, Any]:
+        prev = ""
+        for index, event in enumerate(events):
+            expected = self._event_hash(
+                task_id, event["at"], event["event"], event["detail"], prev
+            )
+            if event.get("prev_hash", "") != prev or event.get("hash", "") != expected:
+                reason = "prev_hash mismatch" if event.get("prev_hash", "") != prev else "hash mismatch"
+                return {
+                    "valid": False,
+                    "count": len(events),
+                    "broken_at": index,
+                    "reason": reason,
+                }
+            prev = expected
+        return {
+            "valid": True,
+            "count": len(events),
+            "broken_at": None,
+            "reason": "",
+        }
+
+    def verify_events(self, task_id: str) -> Dict[str, Any]:
+        """Recompute the per-task hash chain and report the first broken entry."""
+        return self._verify_event_list(task_id, self.events(task_id))
 
     def find_by_request_id(self, workspace_id: str, request_id: str) -> Optional[str]:
         if not request_id:

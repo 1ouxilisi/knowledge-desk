@@ -514,3 +514,75 @@ def test_note_deletion_respects_workspace_and_keeps_task_audit(tmp_path) -> None
     assert target["id"] not in remaining_ids
     assert client.delete(f"/api/agent/notes/{target['id']}").status_code == 404
     assert client.get(f"/api/agent/tasks/{created['task_id']}").status_code == 200
+
+
+def test_audit_hash_chain_detects_tampering(tmp_path) -> None:
+    db, _store, kb, runtime = _runtime(tmp_path)
+    task = runtime.create(kb, "记一条笔记：哈希链防篡改")
+    done = runtime.approve(
+        task["task_id"], kb, approved=True, comment="链上审批",
+    )
+    assert done["audit_chain"] == {
+        "valid": True, "count": 4, "broken_at": None, "reason": "",
+    }
+    assert len(done["events"]) == 4
+    assert done["events"][0]["prev_hash"] == ""
+    assert len(done["events"][0]["hash"]) == 64
+    assert done["events"][1]["prev_hash"] == done["events"][0]["hash"]
+    assert "审计链校验：通过（4 条事件）" in render_task_report(done)
+
+    db.execute(
+        "UPDATE agent_task_events SET detail='tampered' "
+        "WHERE task_id=? AND event='approved'",
+        (task["task_id"],),
+    )
+    result = runtime.store.verify_events(task["task_id"])
+    assert result["valid"] is False
+    assert result["broken_at"] == 2
+    assert result["reason"] == "hash mismatch"
+    tampered = runtime.store.get(task["task_id"])
+    assert tampered is not None
+    assert tampered["audit_chain"]["valid"] is False
+    assert "审计链校验：失败（第 2 条，hash mismatch）" in render_task_report(tampered)
+
+
+def test_legacy_audit_events_without_hash_are_backfilled(tmp_path) -> None:
+    db, store, kb, runtime = _runtime(tmp_path)
+    task = runtime.create(kb, "知识库里有多少个文档和片段")
+    task_id = task["task_id"]
+    assert store.verify_events(task_id)["valid"] is True
+
+    db.execute(
+        "UPDATE agent_task_events SET prev_hash='', hash='' WHERE task_id=?",
+        (task_id,),
+    )
+    assert store.verify_events(task_id)["valid"] is False
+
+    restarted = AgentTaskStore(db)
+    chain = restarted.verify_events(task_id)
+    assert chain == {"valid": True, "count": 2, "broken_at": None, "reason": ""}
+    restored = restarted.get(task_id)
+    assert restored is not None and restored["audit_chain"]["valid"] is True
+
+
+def test_audit_verify_api_and_report_chain() -> None:
+    client = TestClient(app)
+    created = client.post(
+        "/api/agent/tasks", json={"message": "记一条笔记：审计链接口验证"}
+    ).json()
+    approved = client.post(
+        f"/api/agent/tasks/{created['task_id']}/approve",
+        json={"approved": True, "comment": "接口链验证"},
+    )
+    assert approved.status_code == 200
+    assert approved.json()["audit_chain"]["valid"] is True
+
+    response = client.get(f"/api/agent/tasks/{created['task_id']}/audit/verify")
+    assert response.status_code == 200
+    assert response.json() == {
+        "valid": True, "count": 4, "broken_at": None, "reason": "",
+    }
+    report = client.get(f"/api/agent/tasks/{created['task_id']}/report").text
+    assert "审计链校验：通过（4 条事件）" in report
+    assert "| 事件哈希 |" in report
+    assert client.get("/api/agent/tasks/not-a-task/audit/verify").status_code == 404

@@ -80,6 +80,15 @@ export type AgentTaskEvent = {
   at: number;
   event: string;
   detail: string;
+  prev_hash?: string;
+  hash?: string;
+};
+
+export type AgentAuditChain = {
+  valid: boolean;
+  count: number;
+  broken_at: number | null;
+  reason: string;
 };
 
 export type AgentTaskContext = {
@@ -103,6 +112,7 @@ export type AgentTask = {
   steps: AgentTaskStep[];
   pending: AgentTaskStep | null;
   events?: AgentTaskEvent[];
+  audit_chain?: AgentAuditChain;
   error: string;
   created_at: number;
   updated_at: number;
