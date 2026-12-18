@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 # A column definition that can be appended to an existing table. Every column
 # in _SCHEMA is written in exactly this shape (name, type, optional default),
@@ -102,7 +102,8 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash TEXT NOT NULL,
     role          TEXT NOT NULL DEFAULT 'member',
     created_at    REAL NOT NULL,
-    last_login_at REAL
+    last_login_at REAL,
+    daily_quota   INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS sessions (

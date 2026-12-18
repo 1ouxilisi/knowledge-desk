@@ -233,7 +233,12 @@ def _request_principal(request: Request) -> Optional[Dict[str, str]]:
     user = resolve_session(_database, token)
     if user is None:
         return None
-    return {"id": user.id, "role": user.role, "email": user.email}
+    return {
+        "id": user.id,
+        "role": user.role,
+        "email": user.email,
+        "daily_quota": user.daily_quota,
+    }
 
 
 def _ensure_workspace(request: Request, workspace_id: str) -> None:
@@ -305,6 +310,9 @@ async def _guard(request, call_next):
                 status_code=429,
                 headers={"Retry-After": str(retry)},
             )
+        quota_limit = settings.user_daily_quota
+        if principal is not None and principal.get("daily_quota") is not None:
+            quota_limit = int(principal["daily_quota"])
         if (
             not EPHEMERAL
             and _database is not None
@@ -312,10 +320,10 @@ async def _guard(request, call_next):
             and not principal.get("api_token")
             and request.method == "POST"
             and path in QUOTA_PATHS
-            and settings.user_daily_quota > 0
+            and quota_limit > 0
         ):
             decision = consume_daily_quota(
-                _database, principal["id"], settings.user_daily_quota
+                _database, principal["id"], quota_limit
             )
             if not decision["allowed"]:
                 headers = {

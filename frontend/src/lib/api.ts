@@ -13,6 +13,8 @@ export type QuotaItem = {
   user_id: string;
   email: string;
   role: string;
+  daily_quota: number | null;
+  limit: number;
   used: number;
   remaining: number | null;
 };
@@ -51,7 +53,7 @@ export type BatchUploadResult = {
   total: number;
 };
 
-export type Member = { id: string; email: string; role: string; created_at: number };
+export type Member = { id: string; email: string; role: string; created_at: number; daily_quota: number | null };
 
 export type WorkspaceMember = { user_id: string; email: string; created_at: number };
 
@@ -379,6 +381,11 @@ export const api = {
     request<{ ok: boolean }>(`/api/admin/users/${id}/password`, {
       method: "POST",
       body: JSON.stringify({ password }),
+    }),
+  setMemberQuota: (id: string, daily_quota: number | null) =>
+    request<{ user_id: string; daily_quota: number | null }>(`/api/admin/users/${id}/quota`, {
+      method: "PATCH",
+      body: JSON.stringify({ daily_quota }),
     }),
   changeOwnPassword: (password: string) =>
     request<{ ok: boolean }>("/api/admin/me/password", {

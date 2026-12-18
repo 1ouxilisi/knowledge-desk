@@ -181,7 +181,8 @@ def logout(
 @router.get("/me")
 def me(user: auth_mod.User = Depends(current_user)) -> Dict[str, Any]:
     st = state()
-    quota = quota_mod.snapshot(st.db, user.id, settings.user_daily_quota)
+    limit = quota_mod.effective_limit(user.daily_quota, settings.user_daily_quota)
+    quota = quota_mod.snapshot(st.db, user.id, limit)
     return {
         "id": user.id,
         "email": user.email,
@@ -892,7 +893,13 @@ def get_users(user: auth_mod.User = Depends(require_admin)) -> Dict[str, Any]:
     st = state()
     return {
         "items": [
-            {"id": u.id, "email": u.email, "role": u.role, "created_at": u.created_at}
+            {
+                "id": u.id,
+                "email": u.email,
+                "role": u.role,
+                "created_at": u.created_at,
+                "daily_quota": u.daily_quota,
+            }
             for u in auth_mod.list_users(st.db)
         ]
     }
@@ -909,6 +916,26 @@ def post_user(req: UserCreate, user: auth_mod.User = Depends(require_admin)) -> 
         raise HTTPException(400, str(exc)) from exc
     st.db.audit(user.id, "user.create", created.id, created.email)
     return {"id": created.id, "email": created.email, "role": created.role}
+
+
+class UserQuotaUpdate(BaseModel):
+    daily_quota: Optional[int] = Field(default=None, ge=0, le=100000)
+
+
+@router.patch("/users/{user_id}/quota")
+def update_user_quota(
+    user_id: str, req: UserQuotaUpdate, user: auth_mod.User = Depends(require_admin)
+) -> Dict[str, Any]:
+    st = state()
+    if not auth_mod.set_user_daily_quota(st.db, user_id, req.daily_quota):
+        raise HTTPException(404, "用户不存在")
+    st.db.audit(
+        user.id,
+        "user.quota_set",
+        user_id,
+        "inherit" if req.daily_quota is None else str(req.daily_quota),
+    )
+    return {"user_id": user_id, "daily_quota": req.daily_quota}
 
 
 @router.delete("/users/{user_id}")

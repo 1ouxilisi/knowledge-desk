@@ -122,6 +122,8 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
   const [password, setPassword] = useState("");
   const [role, setRole] = useState("member");
   const [ownPassword, setOwnPassword] = useState("");
+  const [quotaEditId, setQuotaEditId] = useState<string | null>(null);
+  const [quotaDraft, setQuotaDraft] = useState("");
   const [note, setNote] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   const isAdmin = user.role === "admin";
@@ -348,6 +350,39 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
     } catch (error) {
       setNote({ kind: "err", text: (error as Error).message });
     }
+  }
+
+  async function saveMemberQuota(memberId: string, value: number | null) {
+    if (value !== null && (!Number.isInteger(value) || value < 0 || value > 100000)) {
+      setNote({ kind: "err", text: "每日上限需为 0–100000 的整数；留空表示继承全局默认" });
+      return;
+    }
+    try {
+      await api.setMemberQuota(memberId, value);
+      setQuotaEditId(null);
+      setQuotaDraft("");
+      setNote({
+        kind: "ok",
+        text: value === null ? "已恢复继承全局默认配额" : value === 0 ? "已设为不限次数" : `每日上限已设为 ${value} 次`,
+      });
+      await load();
+    } catch (error) {
+      setNote({ kind: "err", text: (error as Error).message });
+    }
+  }
+
+  function submitQuotaDraft(memberId: string) {
+    const raw = quotaDraft.trim();
+    if (!raw) {
+      void saveMemberQuota(memberId, null);
+      return;
+    }
+    const parsed = Number(raw);
+    if (!Number.isInteger(parsed)) {
+      setNote({ kind: "err", text: "每日上限必须是整数" });
+      return;
+    }
+    void saveMemberQuota(memberId, parsed);
   }
 
   async function toggleWorkspaceAccess(wsId: string, userId: string, enabled: boolean) {
@@ -765,30 +800,95 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
                   <section>
                     <h3 className="text-[11px] font-medium text-ink-600">成员列表</h3>
                     <p className="mt-1 text-[10px] text-ink-400">
-                      今日用量为问答 / Agent / 团队任务等生成入口的请求次数，按自然日重置（环境变量 RAG_USER_DAILY_QUOTA）。
+                      今日用量为问答 / Agent / 团队任务等生成入口的请求次数，按自然日重置。成员可单独设每日上限（0 表示不限；留空或恢复默认则继承全局默认 {quotaLimit > 0 ? quotaLimit : "不限"}）。
                     </p>
                     <ul className="mt-2 divide-y divide-slate-100">
                       {members.map((member) => {
                         const quota = quotaItems[member.id];
+                        const limit = quota?.limit ?? quotaLimit;
+                        const editing = quotaEditId === member.id;
                         return (
-                          <li key={member.id} className="flex items-center gap-2 py-2">
-                            <span className="min-w-0 flex-1 truncate text-[12px] text-ink-700">
-                              {member.email}
-                            </span>
-                            <span className="rounded bg-slate-50 px-1.5 py-0.5 text-[10px] text-ink-400">
-                              今日 {quota?.used ?? 0}
-                              {quotaLimit > 0 ? `/${quotaLimit}` : ""}
-                            </span>
-                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-ink-500">
-                              {member.role === "admin" ? "管理员" : "成员"}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => void removeMember(member.id)}
-                              className="text-[10px] text-ink-300 hover:text-red-500"
-                            >
-                              删除
-                            </button>
+                          <li key={member.id} className="py-2">
+                            <div className="flex items-center gap-2">
+                              <span className="min-w-0 flex-1 truncate text-[12px] text-ink-700">
+                                {member.email}
+                              </span>
+                              <span className="rounded bg-slate-50 px-1.5 py-0.5 text-[10px] text-ink-400">
+                                今日 {quota?.used ?? 0}
+                                {limit > 0 ? `/${limit}` : " · 不限"}
+                                {quota?.daily_quota != null ? " · 独立" : ""}
+                              </span>
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-ink-500">
+                                {member.role === "admin" ? "管理员" : "成员"}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (editing) {
+                                    setQuotaEditId(null);
+                                    setQuotaDraft("");
+                                  } else {
+                                    setQuotaEditId(member.id);
+                                    setQuotaDraft(member.daily_quota == null ? "" : String(member.daily_quota));
+                                  }
+                                }}
+                                className="text-[10px] text-ink-300 hover:text-accent-600"
+                              >
+                                {editing ? "收起" : "配额"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void removeMember(member.id)}
+                                className="text-[10px] text-ink-300 hover:text-red-500"
+                              >
+                                删除
+                              </button>
+                            </div>
+                            {editing && (
+                              <div className="mt-1.5 rounded border border-slate-200 bg-slate-50 px-2 py-1.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-[10px] text-ink-500">每日上限</span>
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={100000}
+                                    step={1}
+                                    value={quotaDraft}
+                                    onChange={(event) => setQuotaDraft(event.target.value)}
+                                    onKeyDown={(event) => event.key === "Enter" && submitQuotaDraft(member.id)}
+                                    placeholder={`继承默认（${quotaLimit > 0 ? quotaLimit : "不限"}）`}
+                                    className="w-32 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] outline-none focus:border-accent-400"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => submitQuotaDraft(member.id)}
+                                    className="rounded bg-ink-900 px-2 py-0.5 text-[10px] text-white"
+                                  >
+                                    保存
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void saveMemberQuota(member.id, null)}
+                                    className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] text-ink-500 hover:bg-slate-100"
+                                  >
+                                    继承默认
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setQuotaEditId(null);
+                                      setQuotaDraft("");
+                                    }}
+                                    className="text-[10px] text-ink-400"
+                                  >
+                                    取消
+                                  </button>
+                                </div>
+                                <p className="mt-1 text-[10px] text-ink-400">
+                                  填 0 表示该成员不限次数；留空保存等同于继承默认。
+                                </p>
+                              </div>
+                            )}
                           </li>
                         );
                       })}

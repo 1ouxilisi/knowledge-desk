@@ -15,6 +15,11 @@ from typing import Any, Dict, List, Optional
 from .db import Database
 
 
+def effective_limit(override: Optional[int], default_limit: int) -> int:
+    """Resolve a user's limit: explicit override wins, including 0 (unlimited)."""
+    return max(0, int(default_limit)) if override is None else max(0, int(override))
+
+
 def day_key(now: Optional[float] = None) -> str:
     return time.strftime("%Y-%m-%d", time.localtime(time.time() if now is None else now))
 
@@ -86,10 +91,10 @@ def consume(
 def snapshot_all(db: Database, limit: int, now: Optional[float] = None) -> Dict[str, Any]:
     current = time.time() if now is None else now
     day = day_key(current)
-    limit = max(0, int(limit))
+    default_limit = max(0, int(limit))
     rows = db.query(
         "SELECT u.id AS user_id, u.email AS email, u.role AS role, "
-        "COALESCE(us.requests, 0) AS used "
+        "u.daily_quota AS daily_quota, COALESCE(us.requests, 0) AS used "
         "FROM users u LEFT JOIN user_daily_usage us "
         "ON us.user_id = u.id AND us.day = ? "
         "ORDER BY u.created_at, u.id",
@@ -98,13 +103,16 @@ def snapshot_all(db: Database, limit: int, now: Optional[float] = None) -> Dict[
     items: List[Dict[str, Any]] = []
     for row in rows:
         used = int(row["used"])
+        member_limit = effective_limit(row["daily_quota"], default_limit)
         items.append(
             {
                 "user_id": row["user_id"],
                 "email": row["email"],
                 "role": row["role"],
+                "daily_quota": row["daily_quota"],
+                "limit": member_limit,
                 "used": used,
-                "remaining": max(0, limit - used) if limit > 0 else None,
+                "remaining": max(0, member_limit - used) if member_limit > 0 else None,
             }
         )
-    return {"day": day, "limit": limit, "items": items}
+    return {"day": day, "limit": default_limit, "items": items}

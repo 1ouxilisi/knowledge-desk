@@ -56,7 +56,7 @@ def test_fresh_database_has_every_declared_column(tmp_path):
             "chars", "chunk_count", "created_at", "sha256",
         },
         "chunks": {"id", "workspace_id", "doc_id", "idx", "text"},
-        "users": {"id", "email", "password_hash", "role", "created_at", "last_login_at"},
+        "users": {"id", "email", "password_hash", "role", "created_at", "last_login_at", "daily_quota"},
         "sessions": {"token", "user_id", "created_at", "expires_at"},
         "user_daily_usage": {"user_id", "day", "requests", "updated_at"},
         "api_tokens": {
@@ -207,4 +207,24 @@ def test_retrieval_checks_table_is_added_when_upgrading_from_v15(tmp_path):
         "id", "workspace_id", "user_id", "created_at", "total",
         "passed", "failed", "elapsed_ms", "details",
     }
+    assert upgraded.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION
+
+
+def test_user_daily_quota_column_is_added_when_upgrading_from_v16(tmp_path):
+    path = tmp_path / "quota-override-upgrade.db"
+    db = Database(path)
+    db.execute(
+        "INSERT INTO users(id, email, password_hash, role, created_at) VALUES (?,?,?,?,?)",
+        ("u1", "old@example.com", "hash", "member", 1.0),
+    )
+    conn = sqlite3.connect(path)
+    conn.execute("ALTER TABLE users DROP COLUMN daily_quota")
+    conn.execute("PRAGMA user_version=16")
+    conn.commit()
+    conn.close()
+
+    upgraded = Database(path)
+    row = upgraded.query_one("SELECT email, daily_quota FROM users WHERE id='u1'")
+    assert row["email"] == "old@example.com"
+    assert row["daily_quota"] is None
     assert upgraded.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION

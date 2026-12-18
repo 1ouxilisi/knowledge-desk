@@ -68,6 +68,7 @@ class User:
     email: str
     role: str
     created_at: float
+    daily_quota: Optional[int] = None
 
     @property
     def is_admin(self) -> bool:
@@ -98,7 +99,13 @@ def authenticate(db: Database, email: str, password: str) -> Optional[User]:
     if row is None or not verify_password(password, row["password_hash"]):
         return None
     db.execute("UPDATE users SET last_login_at=? WHERE id=?", (time.time(), row["id"]))
-    return User(id=row["id"], email=row["email"], role=row["role"], created_at=row["created_at"])
+    return User(
+        id=row["id"],
+        email=row["email"],
+        role=row["role"],
+        created_at=row["created_at"],
+        daily_quota=row["daily_quota"],
+    )
 
 
 def get_user(db: Database, user_id: str) -> Optional[User]:
@@ -106,15 +113,34 @@ def get_user(db: Database, user_id: str) -> Optional[User]:
     if row is None:
         return None
     return User(
-        id=row["id"], email=row["email"], role=row["role"], created_at=row["created_at"]
+        id=row["id"],
+        email=row["email"],
+        role=row["role"],
+        created_at=row["created_at"],
+        daily_quota=row["daily_quota"],
     )
 
 
 def list_users(db: Database) -> list[User]:
     return [
-        User(id=r["id"], email=r["email"], role=r["role"], created_at=r["created_at"])
+        User(
+            id=r["id"],
+            email=r["email"],
+            role=r["role"],
+            created_at=r["created_at"],
+            daily_quota=r["daily_quota"],
+        )
         for r in db.query("SELECT * FROM users ORDER BY created_at")
     ]
+
+
+def set_user_daily_quota(db: Database, user_id: str, daily_quota: Optional[int]) -> bool:
+    """Set a per-user daily request limit; ``None`` restores the global default."""
+    row = db.query_one("SELECT id FROM users WHERE id=?", (user_id,))
+    if row is None:
+        return False
+    db.execute("UPDATE users SET daily_quota=? WHERE id=?", (daily_quota, user_id))
+    return True
 
 
 def delete_user(db: Database, user_id: str) -> bool:
@@ -163,7 +189,13 @@ def resolve_session(db: Database, token: str) -> Optional[User]:
     if row["expires_at"] < time.time():
         db.execute("DELETE FROM sessions WHERE token=?", (token,))
         return None
-    return User(id=row["id"], email=row["email"], role=row["role"], created_at=row["created_at"])
+    return User(
+        id=row["id"],
+        email=row["email"],
+        role=row["role"],
+        created_at=row["created_at"],
+        daily_quota=row["daily_quota"],
+    )
 
 
 def destroy_session(db: Database, token: str) -> None:

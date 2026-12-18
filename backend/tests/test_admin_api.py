@@ -1179,3 +1179,44 @@ def test_delete_workspace_api_is_admin_only_and_cascades(client) -> None:
     assert client.delete(f"/api/admin/workspaces/{ws_id}").status_code == 404
     logs = client.get("/api/admin/audit?limit=20").json()["items"]
     assert any(item["action"] == "workspace.delete" and item["target"] == ws_id for item in logs)
+
+
+def test_member_daily_quota_override_api(client, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(api_admin, "settings", SimpleNamespace(user_daily_quota=5))
+    login(client)
+    members = client.get("/api/admin/users").json()["items"]
+    staff = next(m for m in members if m["email"] == "staff@example.com")
+    assert staff["daily_quota"] is None
+
+    updated = client.patch(f"/api/admin/users/{staff['id']}/quota", json={"daily_quota": 1})
+    assert updated.status_code == 200, updated.text
+    assert updated.json() == {"user_id": staff["id"], "daily_quota": 1}
+
+    overview = client.get("/api/admin/quota").json()
+    row = next(item for item in overview["items"] if item["user_id"] == staff["id"])
+    assert overview["limit"] == 5
+    assert row["daily_quota"] == 1 and row["limit"] == 1 and row["remaining"] == 1
+    logs = client.get("/api/admin/audit?limit=20").json()["items"]
+    assert any(l["action"] == "user.quota_set" and l["detail"] == "1" for l in logs)
+
+    # The member's own /me reflects the override; 0 means unlimited.
+    client.cookies.clear()
+    login(client, "staff@example.com", "member-pass-1")
+    assert client.get("/api/admin/me").json()["quota"]["limit"] == 1
+    assert client.patch(f"/api/admin/users/{staff['id']}/quota", json={"daily_quota": 2}).status_code == 403
+
+    client.cookies.clear()
+    login(client)
+    unlimited = client.patch(f"/api/admin/users/{staff['id']}/quota", json={"daily_quota": 0})
+    assert unlimited.status_code == 200
+    row = next(i for i in client.get("/api/admin/quota").json()["items"] if i["user_id"] == staff["id"])
+    assert row["limit"] == 0 and row["remaining"] is None
+    inherited = client.patch(f"/api/admin/users/{staff['id']}/quota", json={"daily_quota": None})
+    assert inherited.status_code == 200
+    row = next(i for i in client.get("/api/admin/quota").json()["items"] if i["user_id"] == staff["id"])
+    assert row["daily_quota"] is None and row["limit"] == 5
+
+    assert client.patch("/api/admin/users/missing/quota", json={"daily_quota": 2}).status_code == 404
+    assert client.patch(f"/api/admin/users/{staff['id']}/quota", json={"daily_quota": -1}).status_code == 422
