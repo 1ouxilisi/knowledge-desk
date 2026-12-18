@@ -711,11 +711,27 @@ def test_acceptance_report_checks_and_download(client) -> None:
     assert checks["db_quick_check"]["status"] == "pass"
     assert checks["backup"]["status"] == "pass"
     assert checks["workspace_docs"]["status"] == "pass"
+    assert checks["retrieval_check"]["status"] == "warn"
+    assert body["retrieval"]["latest"] is None
+
+    check = client.post(
+        "/api/admin/retrieval-check",
+        json={"workspace_id": ws_id, "cases": "送货到达后多久完成清点？ | 两个小时"},
+    )
+    assert check.status_code == 200, check.text
+    body = client.get("/api/admin/acceptance").json()
+    checks = {item["key"]: item for item in body["checks"]}
+    assert checks["retrieval_check"]["status"] == "pass"
+    assert body["retrieval"]["latest"]["passed"] == 1
+    assert body["retrieval"]["latest"]["workspace_name"] == "验收库"
+    assert body["retrieval"]["latest"]["failed_items"] == []
 
     download = client.get("/api/admin/acceptance/report")
     assert download.status_code == 200
     assert "验收自检报告" in download.text
     assert "仓库入库规定" not in download.text  # report only exposes counts/names, not document bodies
+    assert "## 四、检索自测" in download.text
+    assert "验收库" in download.text and "1/1" in download.text
     assert "attachment" in download.headers.get("content-disposition", "")
 
     client.cookies.clear()
@@ -1043,10 +1059,14 @@ def test_admin_handover_zip_contains_reports_and_audit(client) -> None:
 
     report_md = archive.read("验收报告.md").decode("utf-8")
     assert "验收自检报告" in report_md
+    assert "## 四、检索自测" in report_md and "演示知识库" in report_md
     info = json.loads(archive.read("系统信息.json").decode("utf-8"))
     assert info["counts"]["workspaces"] == 2
     assert info["counts"]["documents"] == 3
     assert "model" in info["system"]
+    assert info["retrieval"]["latest"]["passed"] == 1
+    assert info["retrieval"]["latest"]["failed"] == 0
+    assert any(c["key"] == "retrieval_check" and c["status"] == "pass" for c in info["checks"])
     workspaces_csv = archive.read("工作区清单.csv").decode("utf-8-sig")
     assert "演示知识库" in workspaces_csv and "客户正式库" in workspaces_csv
     assert workspaces_csv.splitlines()[0] == "知识库,文档数,片段数,字符数"
@@ -1114,3 +1134,23 @@ def test_document_chunks_preview_respects_workspace_access(client) -> None:
     allowed = client.get(f"/api/admin/workspaces/{ws_id}/documents/{doc_id}/chunks")
     assert allowed.status_code == 200
     assert allowed.json()["items"][0]["text"]
+
+
+def test_acceptance_report_surfaces_failed_retrieval_cases(client) -> None:
+    login(client)
+    demo = client.post("/api/admin/demo-workspace").json()
+    ws_id = demo["workspace_id"]
+    bad = client.post(
+        "/api/admin/retrieval-check",
+        json={"workspace_id": ws_id, "cases": "完全无关的问题？ | 不存在的关键词XYZ"},
+    )
+    assert bad.status_code == 200, bad.text
+    body = client.get("/api/admin/acceptance").json()
+    check = next(c for c in body["checks"] if c["key"] == "retrieval_check")
+    assert check["status"] == "fail"
+    latest = body["retrieval"]["latest"]
+    assert latest["passed"] == 0 and latest["failed"] == 1
+    assert latest["failed_items"][0]["question"] == "完全无关的问题？"
+    assert latest["failed_items"][0]["expected"] == "不存在的关键词XYZ"
+    md = client.get("/api/admin/acceptance/report").text
+    assert "未命中问题" in md and "不存在的关键词XYZ" in md

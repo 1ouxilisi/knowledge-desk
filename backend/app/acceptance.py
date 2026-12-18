@@ -167,6 +167,73 @@ def build_report(db: Database) -> Dict[str, Any]:
                 )
             )
 
+    # ---- retrieval self-test ---------------------------------------------
+    check_rows = db.query(
+        "SELECT c.id, c.workspace_id, c.created_at, c.total, c.passed, c.failed, "
+        "c.elapsed_ms, c.details, w.name AS workspace_name "
+        "FROM retrieval_checks c LEFT JOIN workspaces w ON w.id = c.workspace_id "
+        "ORDER BY c.id DESC LIMIT 5"
+    )
+    retrieval_recent: List[Dict[str, Any]] = []
+    for row in check_rows:
+        failed_items: List[Dict[str, Any]] = []
+        try:
+            details = json.loads(row["details"] or "[]")
+        except Exception:
+            details = []
+        if isinstance(details, list):
+            for item in details:
+                if not isinstance(item, dict) or item.get("passed"):
+                    continue
+                failed_items.append(
+                    {
+                        "question": str(item.get("question", ""))[:120],
+                        "expected": str(item.get("expected", ""))[:80],
+                        "rank": item.get("rank"),
+                        "error": str(item.get("error", ""))[:160],
+                    }
+                )
+        retrieval_recent.append(
+            {
+                "id": row["id"],
+                "workspace_id": row["workspace_id"],
+                "workspace_name": row["workspace_name"] or "（已删除知识库）",
+                "created_at": row["created_at"],
+                "created_at_text": time.strftime(
+                    "%Y-%m-%d %H:%M:%S", time.localtime(row["created_at"])
+                ),
+                "total": row["total"],
+                "passed": row["passed"],
+                "failed": row["failed"],
+                "elapsed_ms": row["elapsed_ms"],
+                "failed_items": failed_items[:10],
+            }
+        )
+    retrieval_latest = retrieval_recent[0] if retrieval_recent else None
+    if retrieval_latest is None:
+        checks.append(
+            _check(
+                "retrieval_check",
+                "检索命中自测",
+                "warn",
+                "尚未运行检索命中自测；验收前建议用 2–3 条真实问题测一次",
+            )
+        )
+    else:
+        summary = (
+            f"最近一次 {retrieval_latest['passed']}/{retrieval_latest['total']} 通过，"
+            f"{retrieval_latest['failed']} 条未命中"
+            f"（{retrieval_latest['created_at_text']}，知识库：{retrieval_latest['workspace_name']}）"
+        )
+        checks.append(
+            _check(
+                "retrieval_check",
+                "检索命中自测",
+                "pass" if retrieval_latest["failed"] == 0 else "fail",
+                summary,
+            )
+        )
+
     warnings = sum(1 for item in checks if item["status"] == "warn")
     failures = sum(1 for item in checks if item["status"] == "fail")
     overall = "fail" if failures else ("pass_with_warnings" if warnings else "pass")
@@ -202,6 +269,10 @@ def build_report(db: Database) -> Dict[str, Any]:
         },
         "workspaces": rows,
         "backup": backup_info,
+        "retrieval": {
+            "latest": retrieval_latest,
+            "recent": retrieval_recent,
+        },
         "checks": checks,
     }
 
@@ -256,7 +327,37 @@ def render_markdown(report: Dict[str, Any]) -> str:
     else:
         lines.append("（尚无知识库）")
 
-    lines += ["", "## 四、备份", ""]
+    lines += ["", "## 四、检索自测", ""]
+    retrieval = report.get("retrieval") or {}
+    latest_check = retrieval.get("latest")
+    if not latest_check:
+        lines.append("尚未运行检索命中自测。建议验收前在「设置 → 验收」用 2–3 条真实问题测一次。")
+    else:
+        lines.append(
+            f"- 最近一次：{_safe(latest_check.get('created_at_text', ''))}，知识库：{_safe(latest_check.get('workspace_name', ''))}，"
+            f"通过 {latest_check.get('passed', 0)}/{latest_check.get('total', 0)}，"
+            f"失败 {latest_check.get('failed', 0)}，耗时 {latest_check.get('elapsed_ms', 0)} ms"
+        )
+        failed_items = latest_check.get("failed_items") or []
+        if failed_items:
+            lines += ["", "| 未命中问题 | 期望关键词 | 结果 | 错误 |", "|---|---|---|---|"]
+            for item in failed_items:
+                rank = item.get("rank")
+                result = f"第 {rank} 位" if rank else "未命中"
+                lines.append(
+                    f"| {_safe(str(item.get('question', '')))} | {_safe(str(item.get('expected', '')))} | {result} | {_safe(str(item.get('error', '')) or '—')} |"
+                )
+        else:
+            lines.append("- 最近一次全部通过。")
+        recent = retrieval.get("recent") or []
+        if len(recent) > 1:
+            lines += ["", "最近 5 次记录：", "", "| 时间 | 知识库 | 通过/总数 | 耗时 ms |", "|---|---|---:|---:|"]
+            for item in recent:
+                lines.append(
+                    f"| {_safe(item.get('created_at_text', ''))} | {_safe(item.get('workspace_name', ''))} | {item.get('passed', 0)}/{item.get('total', 0)} | {item.get('elapsed_ms', 0)} |"
+                )
+
+    lines += ["", "## 五、备份", ""]
     backup = report.get("backup") or {}
     lines.append(f"- 备份目录：{_safe(backup.get('directory', ''))}")
     lines.append(f"- 备份数量：{backup.get('count', 0)}")
@@ -357,7 +458,7 @@ def build_handover_zip(db) -> tuple[str, bytes]:
             "这是安装、自检和验收归档材料，不包含 API Key、密码或文档正文。",
             "",
             "包内文件：",
-            "1. 验收报告.md — 数据库、账号、配置与备份校验结论",
+            "1. 验收报告.md — 数据库、账号、配置、检索自测与备份校验结论",
             "2. 系统信息.json — 与验收报告同源的机器可读信息",
             "3. 工作区清单.csv — 各知识库的文档数、片段数、字符数",
             f"4. {audit_name} — 最近操作审计记录（{trunc_note}）",
