@@ -1314,3 +1314,37 @@ def test_member_last_login_and_password_reset_invalidates_old_session(client) ->
     ).status_code == 401
     login(client, "login-meta@example.com", "new-pass-456")
     assert client.get("/api/admin/me").status_code == 200
+
+
+def test_handover_confirmation_form_includes_customer_fields_and_retrieval(client) -> None:
+    login(client)
+    demo = client.post("/api/admin/demo-workspace").json()
+    assert client.post(
+        "/api/admin/retrieval-check",
+        json={"workspace_id": demo["workspace_id"], "cases": "员工入职满一年有几天年假？ | 5 天"},
+    ).status_code == 200
+    response = client.get(
+        "/api/admin/handover",
+        params={
+            "customer": "艾克斯|贸易",
+            "sku": "B 标准远程交付版",
+            "contact": "王经理",
+            "delivery_date": "2026-12-18",
+        },
+    )
+    assert response.status_code == 200, response.text
+    archive = zipfile.ZipFile(io.BytesIO(response.content))
+    names = set(archive.namelist())
+    assert "交付验收确认单.md" in names
+    form = archive.read("交付验收确认单.md").decode("utf-8")
+    assert "# Knowledge Desk 交付验收确认单" in form
+    assert "艾克斯\\|贸易" in form
+    assert "B 标准远程交付版" in form and "王经理" in form and "2026-12-18" in form
+    assert "1/1 通过" in form and "演示知识库" in form
+    assert "客户验收人（签字）" in form and "交付负责人（签字）" in form
+    guide = archive.read("交付说明.txt").decode("utf-8")
+    assert "交付验收确认单.md" in guide
+
+    client.cookies.clear()
+    login(client, "staff@example.com", "member-pass-1")
+    assert client.get("/api/admin/handover").status_code == 403

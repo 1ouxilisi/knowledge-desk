@@ -478,10 +478,22 @@ def acceptance_report(user: auth_mod.User = Depends(require_admin)) -> Dict[str,
 
 
 @router.get("/handover")
-def handover_archive(user: auth_mod.User = Depends(require_admin)) -> Response:
-    """Download a zip with acceptance report, workspace list and audit CSV."""
+def handover_archive(
+    customer: str = Query(default="", max_length=100),
+    sku: str = Query(default="", max_length=100),
+    contact: str = Query(default="", max_length=100),
+    delivery_date: str = Query(default="", max_length=100),
+    user: auth_mod.User = Depends(require_admin),
+) -> Response:
+    """Download a zip with confirmation form, acceptance report, workspace list and audit."""
     st = state()
-    filename, payload = acceptance_mod.build_handover_zip(st.db)
+    filename, payload = acceptance_mod.build_handover_zip(
+        st.db,
+        customer=customer,
+        sku=sku,
+        contact=contact,
+        delivery_date=delivery_date,
+    )
     st.db.audit(user.id, "handover.download", filename, f"{len(payload)} bytes")
     return Response(
         content=payload,

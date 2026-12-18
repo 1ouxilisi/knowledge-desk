@@ -535,7 +535,85 @@ def _csv_cell(value: Any) -> str:
     return "'" + text if text[:1] in {"=", "+", "-", "@", "\t"} else text
 
 
-def build_handover_zip(db) -> tuple[str, bytes]:
+def _render_confirmation(
+    report: Dict[str, Any],
+    *,
+    customer: str = "",
+    sku: str = "",
+    contact: str = "",
+    delivery_date: str = "",
+) -> str:
+    brand = report.get("brand") or {}
+    system = report.get("system") or {}
+    counts = report.get("counts") or {}
+    backup = report.get("backup") or {}
+    retrieval = (report.get("retrieval") or {}).get("latest")
+    overall_label = {
+        "pass": "通过",
+        "pass_with_warnings": "通过（有警告）",
+        "fail": "未通过",
+    }.get(report.get("overall", ""), "未知")
+    date_text = delivery_date.strip() or report.get("generated_at_text", "")[:10]
+    lines = [
+        f"# {brand.get('name', 'Knowledge Desk')} 交付验收确认单",
+        "",
+        f"- 客户名称：{_safe(customer) or '（待填写）'}",
+        f"- 交付版本：{_safe(sku) or 'Knowledge Desk 3.0'}",
+        f"- 交付日期：{_safe(date_text)}",
+        f"- 对接人：{_safe(contact) or '（待填写）'}",
+        f"- 验收结论：**{overall_label}**",
+        f"- 生成时间：{report.get('generated_at_text', '')}",
+        "",
+        "## 一、交付摘要",
+        "",
+        "| 项目 | 内容 |",
+        "|---|---|",
+        f"| 知识库 / 文档 / 片段 | {counts.get('workspaces', 0)} / {counts.get('documents', 0)} / {counts.get('chunks', 0)} |",
+        f"| 字符数 | {counts.get('characters', 0)} |",
+        f"| 用户 | 共 {counts.get('users', 0)} 人（管理员 {counts.get('admins', 0)}，成员 {counts.get('members', 0)}） |",
+        f"| 问答模型 | {_safe(system.get('model', ''))}{'（在线）' if system.get('llm_configured') else '（离线抽取式）'} |",
+    ]
+    if retrieval:
+        lines.append(
+            f"| 检索命中自测 | 最近一次 {retrieval.get('passed', 0)}/{retrieval.get('total', 0)} 通过"
+            f"（{_safe(retrieval.get('workspace_name', ''))}，{_safe(retrieval.get('created_at_text', ''))}） |"
+        )
+    else:
+        lines.append("| 检索命中自测 | 尚未运行 |")
+    lines.append(
+        f"| 服务器备份 | {backup.get('count', 0)} 份；最新：{_safe((backup.get('latest') or {}).get('name', '无'))} |"
+    )
+    lines += [
+        "",
+        "## 二、验收确认项",
+        "",
+        "- [ ] 管理员已登录并修改初始密码；成员账号已按约定创建。",
+        "- [ ] 已确认知识库范围、成员访问权限与每日配额设置。",
+        "- [ ] 抽查业务问题回答带原文引用；知识库未覆盖的问题明确拒答。",
+        "- [ ] 已完成检索命中自测，未命中项已说明原因或补录文档。",
+        "- [ ] 已下载数据库备份，并把备份文件复制到另一台机器保存。",
+        "- [ ] 已归档《验收报告.md》《交付归档包》及本合同/验收单。",
+        "",
+        "> 详细检查项、索引一致性与运行指标见同包《验收报告.md》与《系统信息.json》。",
+        "",
+        "## 三、签署",
+        "",
+        "客户验收人（签字）：____________________　　日期：________________",
+        "",
+        "交付负责人（签字）：____________________　　日期：________________",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def build_handover_zip(
+    db,
+    *,
+    customer: str = "",
+    sku: str = "",
+    contact: str = "",
+    delivery_date: str = "",
+) -> tuple[str, bytes]:
     """Build a handover archive from acceptance data, workspace list and audit."""
     import csv
     import io
@@ -605,11 +683,12 @@ def build_handover_zip(db) -> tuple[str, bytes]:
             "这是安装、自检和验收归档材料，不包含 API Key、密码或文档正文。",
             "",
             "包内文件：",
-            "1. 验收报告.md — 数据库、账号、配置、检索自测与备份校验结论",
-            "2. 系统信息.json — 与验收报告同源的机器可读信息",
-            "3. 工作区清单.csv — 各知识库的文档数、片段数、字符数",
-            f"4. {audit_name} — 最近操作审计记录（{trunc_note}）",
-            f"5. 检索自测记录.csv — 最近 {len(check_rows)} 次检索命中自测汇总",
+            "1. 交付验收确认单.md — 客户名称、交付版本与验收签署栏（可手填/打印签字）",
+            "2. 验收报告.md — 数据库、账号、配置、检索自测与备份校验结论",
+            "3. 系统信息.json — 与验收报告同源的机器可读信息",
+            "4. 工作区清单.csv — 各知识库的文档数、片段数、字符数",
+            f"5. {audit_name} — 最近操作审计记录（{trunc_note}）",
+            f"6. 检索自测记录.csv — 最近 {len(check_rows)} 次检索命中自测汇总",
             "",
             "建议：交付前由管理员登录「设置 → 验收」刷新自检并下载本归档包，",
             "与合同、验收单一起保存；另请把最近一份数据库备份 zip 拷到另一台机器。",
@@ -619,6 +698,16 @@ def build_handover_zip(db) -> tuple[str, bytes]:
 
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "交付验收确认单.md",
+            _render_confirmation(
+                report,
+                customer=customer,
+                sku=sku,
+                contact=contact,
+                delivery_date=delivery_date,
+            ),
+        )
         zf.writestr("验收报告.md", render_markdown(report))
         zf.writestr("系统信息.json", report_json(report))
         zf.writestr("工作区清单.csv", "\ufeff" + ws_buffer.getvalue())

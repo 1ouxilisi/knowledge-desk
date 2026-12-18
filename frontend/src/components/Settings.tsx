@@ -113,6 +113,10 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
   const [brandLogoVersion, setBrandLogoVersion] = useState(0);
   const [acceptance, setAcceptance] = useState<AcceptanceReport | null>(null);
   const [acceptanceBusy, setAcceptanceBusy] = useState(false);
+  const [handoverCustomer, setHandoverCustomer] = useState("");
+  const [handoverSku, setHandoverSku] = useState("");
+  const [handoverContact, setHandoverContact] = useState("");
+  const [handoverDate, setHandoverDate] = useState("");
   const [demo, setDemo] = useState<DemoSeedResult | null>(null);
   const [demoBusy, setDemoBusy] = useState(false);
   const [llm, setLlm] = useState<LlmSettings | null>(null);
@@ -137,6 +141,12 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
   const [note, setNote] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   const isAdmin = user.role === "admin";
+  const handoverParams = new URLSearchParams();
+  if (handoverCustomer.trim()) handoverParams.set("customer", handoverCustomer.trim());
+  if (handoverSku.trim()) handoverParams.set("sku", handoverSku.trim());
+  if (handoverContact.trim()) handoverParams.set("contact", handoverContact.trim());
+  if (handoverDate.trim()) handoverParams.set("delivery_date", handoverDate.trim());
+  const handoverHref = `/api/admin/handover${handoverParams.toString() ? `?${handoverParams.toString()}` : ""}`;
 
   async function load() {
     try {
@@ -1607,7 +1617,7 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
                       下载验收报告
                     </a>
                     <a
-                      href="/api/admin/handover"
+                      href={handoverHref}
                       className="rounded border border-slate-300 px-3 py-1.5 text-[11px] text-ink-600 hover:bg-slate-50"
                     >
                       下载交付归档包
@@ -1615,9 +1625,56 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
                   </div>
                   <p className="text-[10px] leading-relaxed text-ink-400">
                     报告只读取本机状态，不包含 API Key、密码或文档正文；下载会写入审计日志。
-                    「交付归档包」是一个 zip：验收报告、系统信息、工作区清单、审计记录和交付说明，
+                    「交付归档包」是一个 zip：交付验收确认单、验收报告、系统信息、工作区清单、审计记录、检索自测记录和交付说明，
                     建议交付前刷新自检后下载，随验收单一起归档。
                   </p>
+                  <div className="rounded border border-slate-200 bg-slate-50/60 p-2.5">
+                    <h3 className="text-[11px] font-medium text-ink-600">交付验收确认单信息（可选，填入后随归档包生成）</h3>
+                    <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                      <label className="flex items-center gap-1.5 text-[10px] text-ink-500">
+                        <span className="w-14 shrink-0">客户名称</span>
+                        <input
+                          value={handoverCustomer}
+                          onChange={(event) => setHandoverCustomer(event.target.value)}
+                          maxLength={100}
+                          placeholder="例如：某某贸易有限公司"
+                          className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-1.5 py-1 text-[11px] outline-none focus:border-accent-400"
+                        />
+                      </label>
+                      <label className="flex items-center gap-1.5 text-[10px] text-ink-500">
+                        <span className="w-14 shrink-0">交付版本</span>
+                        <input
+                          value={handoverSku}
+                          onChange={(event) => setHandoverSku(event.target.value)}
+                          maxLength={100}
+                          placeholder="例如：B 标准远程交付版"
+                          className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-1.5 py-1 text-[11px] outline-none focus:border-accent-400"
+                        />
+                      </label>
+                      <label className="flex items-center gap-1.5 text-[10px] text-ink-500">
+                        <span className="w-14 shrink-0">对接人</span>
+                        <input
+                          value={handoverContact}
+                          onChange={(event) => setHandoverContact(event.target.value)}
+                          maxLength={100}
+                          placeholder="客户对接人姓名/职务"
+                          className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-1.5 py-1 text-[11px] outline-none focus:border-accent-400"
+                        />
+                      </label>
+                      <label className="flex items-center gap-1.5 text-[10px] text-ink-500">
+                        <span className="w-14 shrink-0">交付日期</span>
+                        <input
+                          type="date"
+                          value={handoverDate}
+                          onChange={(event) => setHandoverDate(event.target.value)}
+                          className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-1.5 py-1 text-[11px] outline-none focus:border-accent-400"
+                        />
+                      </label>
+                    </div>
+                    <p className="mt-1.5 text-[10px] text-ink-400">
+                      留空则使用当天日期或「（待填写）」；点击上方「下载交付归档包」即可带上这些信息生成《交付验收确认单.md》并打印签字。
+                    </p>
+                  </div>
                   <div className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
                     <div className="rounded border border-slate-100 bg-slate-50 px-2 py-1.5">
                       <div className="text-[10px] text-ink-400">知识库</div>
