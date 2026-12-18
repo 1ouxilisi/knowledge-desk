@@ -183,6 +183,16 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
           })
         );
         setWorkspaceAccess(Object.fromEntries(entries));
+        const firstCheckWs = w.items[0]?.id ?? "";
+        setCheckWsId((current) => current || firstCheckWs);
+        if (firstCheckWs) {
+          try {
+            const history = await api.retrievalChecks(firstCheckWs, 1);
+            setCheckResult(history.items[0] ?? null);
+          } catch {
+            /* history is optional; the self-test still works without it */
+          }
+        }
       }
     } catch (error) {
       setNote({ kind: "err", text: (error as Error).message });
@@ -540,6 +550,15 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
       setNote({ kind: "err", text: (error as Error).message });
     } finally {
       setCheckBusy(false);
+    }
+  }
+
+  async function loadRetrievalHistory(wsId: string) {
+    try {
+      const history = await api.retrievalChecks(wsId, 1);
+      setCheckResult(history.items[0] ?? null);
+    } catch {
+      setCheckResult(null);
     }
   }
 
@@ -1477,7 +1496,7 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
                     <h3 className="text-[11px] font-medium text-ink-600">检索命中自测</h3>
                     <p className="mt-1 text-[10px] leading-relaxed text-ink-400">
                       从选定知识库检索每条问题的前 6 段，检查是否包含「期望关键词」；只测检索，不调用大模型，不产生配额消耗。
-                      每行一条，最多 30 条。
+                      每行一条，最多 30 条；每次结果自动保存，刷新后显示最近一次，交付归档包里也会带上记录。
                     </p>
                     <div className="mt-2 flex flex-wrap items-center gap-2">
                       <select
@@ -1485,6 +1504,7 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
                         onChange={(event) => {
                           setCheckWsId(event.target.value);
                           setCheckResult(null);
+                          void loadRetrievalHistory(event.target.value);
                         }}
                         className="rounded border border-slate-200 px-2 py-1.5 text-[11px] text-ink-600 outline-none focus:border-accent-400"
                       >
@@ -1527,6 +1547,7 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
                         >
                           {checkResult.workspace_name}：{checkResult.passed}/{checkResult.total} 命中 ·{" "}
                           {checkResult.elapsed_ms} ms
+                          {checkResult.created_at_text ? ` · ${checkResult.created_at_text}` : ""}
                         </span>
                       )}
                     </div>

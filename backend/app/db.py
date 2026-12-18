@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 # A column definition that can be appended to an existing table. Every column
 # in _SCHEMA is written in exactly this shape (name, type, optional default),
@@ -223,6 +223,19 @@ CREATE TABLE IF NOT EXISTS answer_feedback (
     mode           TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_answer_feedback_created ON answer_feedback(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS retrieval_checks (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    workspace_id TEXT NOT NULL,
+    user_id      TEXT NOT NULL DEFAULT '',
+    created_at   REAL NOT NULL,
+    total        INTEGER NOT NULL,
+    passed       INTEGER NOT NULL,
+    failed       INTEGER NOT NULL,
+    elapsed_ms   INTEGER NOT NULL,
+    details      TEXT NOT NULL DEFAULT '[]'
+);
+CREATE INDEX IF NOT EXISTS idx_retrieval_checks_ws ON retrieval_checks(workspace_id, id DESC);
 
 CREATE TABLE IF NOT EXISTS agent_task_events (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,

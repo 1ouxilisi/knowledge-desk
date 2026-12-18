@@ -318,6 +318,26 @@ def build_handover_zip(db) -> tuple[str, bytes]:
         "SELECT at, user_id, action, target, detail FROM audit_log "
         "ORDER BY at DESC, id DESC LIMIT 2000"
     )
+    check_rows = db.query(
+        "SELECT c.created_at, c.total, c.passed, c.failed, c.elapsed_ms, w.name AS workspace_name "
+        "FROM retrieval_checks c LEFT JOIN workspaces w ON w.id = c.workspace_id "
+        "ORDER BY c.id DESC LIMIT 50"
+    )
+    check_buffer = io.StringIO()
+    check_writer = csv.writer(check_buffer, lineterminator="\r\n")
+    check_writer.writerow(["时间", "知识库", "通过", "总数", "失败", "耗时ms"])
+    for row in check_rows:
+        check_writer.writerow(
+            [
+                time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(row["created_at"])),
+                _csv_cell(row["workspace_name"] or "（已删除知识库）"),
+                row["passed"],
+                row["total"],
+                row["failed"],
+                row["elapsed_ms"],
+            ]
+        )
+
     audit_csv = "\ufeff" + render_audit_csv([dict(row) for row in audit_rows])
     audit_name = "审计记录_最近2000条.csv"
     trunc_note = (
@@ -341,6 +361,7 @@ def build_handover_zip(db) -> tuple[str, bytes]:
             "2. 系统信息.json — 与验收报告同源的机器可读信息",
             "3. 工作区清单.csv — 各知识库的文档数、片段数、字符数",
             f"4. {audit_name} — 最近操作审计记录（{trunc_note}）",
+            f"5. 检索自测记录.csv — 最近 {len(check_rows)} 次检索命中自测汇总",
             "",
             "建议：交付前由管理员登录「设置 → 验收」刷新自检并下载本归档包，",
             "与合同、验收单一起保存；另请把最近一份数据库备份 zip 拷到另一台机器。",
@@ -354,6 +375,7 @@ def build_handover_zip(db) -> tuple[str, bytes]:
         zf.writestr("系统信息.json", report_json(report))
         zf.writestr("工作区清单.csv", "\ufeff" + ws_buffer.getvalue())
         zf.writestr(audit_name, audit_csv)
+        zf.writestr("检索自测记录.csv", "\ufeff" + check_buffer.getvalue())
         zf.writestr("交付说明.txt", guide)
     filename = f"knowledge-desk-handover-{stamp}.zip"
     return filename, buffer.getvalue()

@@ -167,6 +167,9 @@ export type RetrievalCheckItem = {
 };
 
 export type RetrievalCheckResult = {
+  id?: number;
+  created_at?: number;
+  created_at_text?: string;
   workspace_id: string;
   workspace_name: string;
   total: number;
@@ -279,6 +282,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ workspace_id, cases }),
     }),
+  retrievalChecks: (workspace_id?: string, limit = 10) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (workspace_id) query.set("workspace_id", workspace_id);
+    return request<{ items: RetrievalCheckResult[] }>(`/api/admin/retrieval-checks?${query}`);
+  },
   me: () => request<SessionUser>("/api/admin/me"),
   login: (email: string, password: string) =>
     request<SessionUser & { token: string }>("/api/admin/login", {

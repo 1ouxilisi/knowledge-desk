@@ -14,7 +14,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Cookie, Depends, File, Header, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, Cookie, Depends, File, Header, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse, FileResponse
 from pydantic import BaseModel, Field
 
@@ -386,13 +386,89 @@ def run_retrieval_check(
         result = retrieval_check_mod.run(store, req.cases)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    now = time.time()
+    cur = st.db.execute(
+        "INSERT INTO retrieval_checks(workspace_id, user_id, created_at, total, passed, failed, elapsed_ms, details) "
+        "VALUES (?,?,?,?,?,?,?,?)",
+        (
+            ws.id,
+            user.id,
+            now,
+            result["total"],
+            result["passed"],
+            result["failed"],
+            result["elapsed_ms"],
+            json.dumps(result["items"], ensure_ascii=False),
+        ),
+    )
+    run_id = cur.lastrowid
+    # Keep the most recent 50 runs per workspace; older rows are just noise.
+    st.db.execute(
+        "DELETE FROM retrieval_checks WHERE workspace_id=? AND id NOT IN "
+        "(SELECT id FROM retrieval_checks WHERE workspace_id=? ORDER BY id DESC LIMIT 50)",
+        (ws.id, ws.id),
+    )
     st.db.audit(
         user.id,
         "retrieval.check",
         ws.id,
-        f"{result['passed']}/{result['total']} passed",
+        f"{result['passed']}/{result['total']} passed (run {run_id})",
     )
-    return {"workspace_id": ws.id, "workspace_name": ws.name, **result}
+    return {
+        "id": run_id,
+        "workspace_id": ws.id,
+        "workspace_name": ws.name,
+        "created_at": now,
+        "created_at_text": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)),
+        **result,
+    }
+
+
+@router.get("/retrieval-checks")
+def list_retrieval_checks(
+    workspace_id: Optional[str] = Query(default=None),
+    limit: int = Query(default=10, ge=1, le=50),
+    user: auth_mod.User = Depends(require_admin),
+) -> Dict[str, Any]:
+    """Recent retrieval self-test runs (newest first), with parsed case details."""
+    st = state()
+    params: List[Any] = []
+    where = ""
+    if workspace_id:
+        if get_workspace(st.db, workspace_id) is None:
+            raise HTTPException(404, "知识库不存在")
+        where = " WHERE c.workspace_id=?"
+        params.append(workspace_id)
+    params.append(limit)
+    rows = st.db.query(
+        "SELECT c.*, w.name AS workspace_name FROM retrieval_checks c "
+        f"LEFT JOIN workspaces w ON w.id = c.workspace_id{where} "
+        "ORDER BY c.id DESC LIMIT ?",
+        tuple(params),
+    )
+    items = []
+    for row in rows:
+        try:
+            details = json.loads(row["details"] or "[]")
+        except Exception:
+            details = []
+        items.append(
+            {
+                "id": row["id"],
+                "workspace_id": row["workspace_id"],
+                "workspace_name": row["workspace_name"] or "（已删除知识库）",
+                "created_at": row["created_at"],
+                "created_at_text": time.strftime(
+                    "%Y-%m-%d %H:%M:%S", time.localtime(row["created_at"])
+                ),
+                "total": row["total"],
+                "passed": row["passed"],
+                "failed": row["failed"],
+                "elapsed_ms": row["elapsed_ms"],
+                "items": details if isinstance(details, list) else [],
+            }
+        )
+    return {"items": items}
 
 
 @router.get("/acceptance")

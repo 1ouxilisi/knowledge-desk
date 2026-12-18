@@ -970,6 +970,19 @@ def test_admin_retrieval_check_scores_cases_and_validates(client) -> None:
     assert items[0]["top_title"] == "员工手册（演示版）"
     assert "年假" in items[0]["top_preview"]
     assert items[3]["rank"] is None and items[3]["top_preview"]
+    assert data["id"] >= 1 and data["created_at_text"]
+    assert data["workspace_name"] == "演示知识库"
+
+    history = client.get(f"/api/admin/retrieval-checks?workspace_id={ws_id}&limit=5")
+    assert history.status_code == 200, history.text
+    runs = history.json()["items"]
+    assert len(runs) == 1
+    assert runs[0]["id"] == data["id"]
+    assert runs[0]["passed"] == 3 and runs[0]["total"] == 4
+    assert runs[0]["items"][0]["question"] == "员工入职满一年有几天年假？"
+    assert client.get(
+        "/api/admin/retrieval-checks?workspace_id=missing"
+    ).status_code == 404
 
     # Bad input is rejected before scoring.
     bad = client.post(
@@ -996,6 +1009,7 @@ def test_admin_retrieval_check_scores_cases_and_validates(client) -> None:
         "/api/admin/retrieval-check",
         json={"workspace_id": ws_id, "cases": "问题 | 关键词"},
     ).status_code == 403
+    assert client.get("/api/admin/retrieval-checks").status_code == 403
 
 
 def test_admin_handover_zip_contains_reports_and_audit(client) -> None:
@@ -1005,6 +1019,11 @@ def test_admin_handover_zip_contains_reports_and_audit(client) -> None:
     assert client.post("/api/admin/demo-workspace").status_code == 200
     assert client.post(
         "/api/admin/workspaces", json={"name": "客户正式库", "description": "交付"}
+    ).status_code == 200
+    demo_id = client.get("/api/admin/workspaces").json()["items"][0]["id"]
+    assert client.post(
+        "/api/admin/retrieval-check",
+        json={"workspace_id": demo_id, "cases": "员工入职满一年有几天年假？ | 5 天"},
     ).status_code == 200
 
     response = client.get("/api/admin/handover")
@@ -1018,6 +1037,7 @@ def test_admin_handover_zip_contains_reports_and_audit(client) -> None:
         "系统信息.json",
         "工作区清单.csv",
         "审计记录_最近2000条.csv",
+        "检索自测记录.csv",
         "交付说明.txt",
     } <= names
 
@@ -1032,6 +1052,9 @@ def test_admin_handover_zip_contains_reports_and_audit(client) -> None:
     assert workspaces_csv.splitlines()[0] == "知识库,文档数,片段数,字符数"
     audit_csv = archive.read("审计记录_最近2000条.csv").decode("utf-8-sig")
     assert "demo.seed" in audit_csv
+    checks_csv = archive.read("检索自测记录.csv").decode("utf-8-sig")
+    assert checks_csv.splitlines()[0] == "时间,知识库,通过,总数,失败,耗时ms"
+    assert "演示知识库" in checks_csv
     guide = archive.read("交付说明.txt").decode("utf-8")
     assert "不包含 API Key、密码或文档正文" in guide
 

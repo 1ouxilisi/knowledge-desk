@@ -66,6 +66,10 @@ def test_fresh_database_has_every_declared_column(tmp_path):
             "id", "created_at", "user_id", "workspace_id", "question",
             "answer_excerpt", "verdict", "note", "mode",
         },
+        "retrieval_checks": {
+            "id", "workspace_id", "user_id", "created_at", "total",
+            "passed", "failed", "elapsed_ms", "details",
+        },
         "stream_idempotency": {"request_id", "events_json", "created_at"},
         "workspace_members": {"workspace_id", "user_id", "created_at"},
         "settings": {"key", "value"},
@@ -184,5 +188,23 @@ def test_api_tokens_table_is_added_when_upgrading_from_v14(tmp_path):
     columns = {row[1] for row in upgraded.query("PRAGMA table_info(api_tokens)")}
     assert columns == {
         "id", "name", "token_hash", "prefix", "created_at", "expires_at", "last_used_at",
+    }
+    assert upgraded.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION
+
+
+def test_retrieval_checks_table_is_added_when_upgrading_from_v15(tmp_path):
+    path = tmp_path / "retrieval-upgrade.db"
+    db = Database(path)
+    conn = sqlite3.connect(path)
+    conn.execute("DROP TABLE retrieval_checks")
+    conn.execute("PRAGMA user_version=15")
+    conn.commit()
+    conn.close()
+
+    upgraded = Database(path)
+    columns = {row[1] for row in upgraded.query("PRAGMA table_info(retrieval_checks)")}
+    assert columns == {
+        "id", "workspace_id", "user_id", "created_at", "total",
+        "passed", "failed", "elapsed_ms", "details",
     }
     assert upgraded.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION
