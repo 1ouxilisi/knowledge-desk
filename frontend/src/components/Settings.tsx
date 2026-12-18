@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   api,
   type AcceptanceReport,
+  type DemoSeedResult,
   type ApiToken,
   type AuditEntry,
   type BackupItem,
@@ -20,6 +21,7 @@ type Props = {
   onClose: () => void;
   onSignedOut: () => void;
   onBrandUpdated?: (brand: Brand) => void;
+  onWorkspacesChanged?: () => void;
 };
 
 const ACTION_LABEL: Record<string, string> = {
@@ -42,11 +44,12 @@ const ACTION_LABEL: Record<string, string> = {
   "brand.update": "更新品牌",
   "brand.reset": "重置品牌",
   "acceptance.report": "导出验收报告",
+  "demo.seed": "创建演示知识库",
 };
 
-const TABS = ["成员", "品牌", "验收", "令牌", "反馈", "审计", "备份"] as const;
+const TABS = ["成员", "品牌", "验收", "演示", "令牌", "反馈", "审计", "备份"] as const;
 
-export default function Settings({ user, onClose, onSignedOut, onBrandUpdated }: Props) {
+export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, onWorkspacesChanged }: Props) {
   const [tab, setTab] = useState<(typeof TABS)[number]>("成员");
   const [members, setMembers] = useState<Member[]>([]);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
@@ -85,6 +88,8 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated }:
   const [brandBusy, setBrandBusy] = useState(false);
   const [acceptance, setAcceptance] = useState<AcceptanceReport | null>(null);
   const [acceptanceBusy, setAcceptanceBusy] = useState(false);
+  const [demo, setDemo] = useState<DemoSeedResult | null>(null);
+  const [demoBusy, setDemoBusy] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState("member");
@@ -372,6 +377,25 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated }:
       setNote({ kind: "err", text: (error as Error).message });
     } finally {
       setAcceptanceBusy(false);
+    }
+  }
+
+  async function seedDemoWorkspace() {
+    setDemoBusy(true);
+    try {
+      const result = await api.demoWorkspace();
+      setDemo(result);
+      onWorkspacesChanged?.();
+      setNote({
+        kind: "ok",
+        text: result.created_workspace
+          ? `已创建「${result.workspace_name}」，新增 ${result.added.length} 篇演示文档`
+          : `演示知识库已存在，跳过 ${result.skipped.length} 篇已有文档`,
+      });
+    } catch (error) {
+      setNote({ kind: "err", text: (error as Error).message });
+    } finally {
+      setDemoBusy(false);
     }
   }
 
@@ -1109,6 +1133,62 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated }:
                 </>
               ) : (
                 <p className="text-[11px] text-ink-400">正在生成验收自检…</p>
+              )}
+            </div>
+          )}
+
+          {tab === "演示" && (
+            <div className="space-y-4">
+              {!isAdmin ? (
+                <p className="text-[11px] text-ink-400">仅管理员可创建演示知识库。</p>
+              ) : (
+                <>
+                  <p className="text-[11px] leading-relaxed text-ink-500">
+                    一键创建内置的「演示知识库」，里面有三篇样例制度文档：员工手册、差旅报销制度、IT
+                    安全规范。用于给渠道客户做 3 分钟演示，不影响现有知识库；重复点击不会重复入库。
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={demoBusy}
+                      onClick={() => void seedDemoWorkspace()}
+                      className="rounded bg-ink-900 px-3 py-1.5 text-[11px] text-white disabled:opacity-40"
+                    >
+                      {demoBusy ? "创建中…" : demo ? "补齐演示文档" : "一键创建演示知识库"}
+                    </button>
+                    {demo && (
+                      <span className="text-[10px] text-ink-400">
+                        当前：{demo.workspace_name} · {demo.documents.length} 篇文档
+                      </span>
+                    )}
+                  </div>
+                  {demo && (
+                    <>
+                      <section>
+                        <h3 className="text-[11px] font-medium text-ink-600">演示文档</h3>
+                        <ul className="mt-1.5 space-y-1 text-[11px] text-ink-500">
+                          {demo.documents.map((doc) => (
+                            <li key={doc.id}>
+                              {doc.title} · {doc.chunks} 段
+                            </li>
+                          ))}
+                        </ul>
+                      </section>
+                      <section>
+                        <h3 className="text-[11px] font-medium text-ink-600">建议演示问题</h3>
+                        <ol className="mt-1.5 list-decimal space-y-1 pl-4 text-[11px] text-ink-500">
+                          {demo.sample_questions.map((question) => (
+                            <li key={question}>{question}</li>
+                          ))}
+                        </ol>
+                        <p className="mt-2 text-[10px] leading-relaxed text-ink-400">
+                          前三个问题答案在文档里，应当带引用作答；第四个文档没写，应当明确拒答。
+                          关闭设置后，在左上角切换到「{demo.workspace_name}」即可开始演示。
+                        </p>
+                      </section>
+                    </>
+                  )}
+                </>
               )}
             </div>
           )}

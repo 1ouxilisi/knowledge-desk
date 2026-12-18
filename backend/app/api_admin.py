@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from . import api_tokens as api_tokens_mod
 from . import acceptance as acceptance_mod
 from . import backup_store
+from . import demo_seed
 from . import auth as auth_mod
 from . import lexicon as lexicon_mod
 from . import branding as branding_mod
@@ -478,6 +479,43 @@ def remove_workspace(ws_id: str, user: auth_mod.User = Depends(require_admin)) -
     st.registry.invalidate(ws_id)
     st.db.audit(user.id, "workspace.delete", ws_id)
     return {"deleted": ws_id}
+
+
+# -------------------------------------------------------------- demo data
+
+
+@router.post("/demo-workspace")
+def seed_demo_workspace(user: auth_mod.User = Depends(require_admin)) -> Dict[str, Any]:
+    """Create (or reuse) a built-in demo knowledge base for channel demos.
+
+    Idempotent: an existing demo workspace and existing demo documents are kept
+    as-is; only missing documents are ingested. Customer workspaces are never
+    touched.
+    """
+    st = state()
+    ws, created_ws = demo_seed.find_or_create_demo_workspace(st.db)
+    store = st.registry.get(ws.id)
+    existing = {doc.title for doc in store.list_documents()}
+    added: List[Dict[str, Any]] = []
+    skipped: List[str] = []
+    for item in demo_seed.DEMO_DOCUMENTS:
+        if item.title in existing:
+            skipped.append(item.title)
+            continue
+        doc = store.add_document(item.title, item.text, source=item.filename)
+        st.db.audit(user.id, "document.upload", f"{ws.id}/{doc.id}", item.filename)
+        added.append({"id": doc.id, "title": doc.title, "chars": doc.chars, "chunks": doc.chunk_count})
+    st.db.audit(user.id, "demo.seed", ws.id, f"created={len(added)}, skipped={len(skipped)}")
+    return {
+        "workspace_id": ws.id,
+        "workspace_name": ws.name,
+        "workspace_description": ws.description,
+        "created_workspace": created_ws,
+        "added": added,
+        "skipped": skipped,
+        "documents": [{"id": d.id, "title": d.title, "chunks": d.chunk_count} for d in store.list_documents()],
+        "sample_questions": demo_seed.SAMPLE_QUESTIONS,
+    }
 
 
 # -------------------------------------------------------------- documents

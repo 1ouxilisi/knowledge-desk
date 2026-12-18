@@ -649,3 +649,40 @@ def test_acceptance_report_checks_and_download(client) -> None:
     login(client, "staff@example.com", "member-pass-1")
     assert client.get("/api/admin/acceptance").status_code == 403
     assert client.get("/api/admin/acceptance/report").status_code == 403
+
+
+def test_demo_workspace_seed_is_idempotent_and_admin_only(client) -> None:
+    login(client)
+    create = client.post("/api/admin/demo-workspace")
+    assert create.status_code == 200, create.text
+    data = create.json()
+    assert data["created_workspace"] is True
+    assert data["workspace_name"] == "演示知识库"
+    assert len(data["added"]) == 3
+    assert data["skipped"] == []
+    assert len(data["documents"]) == 3
+    assert len(data["sample_questions"]) >= 3
+    ws_id = data["workspace_id"]
+
+    again = client.post("/api/admin/demo-workspace")
+    assert again.status_code == 200
+    second = again.json()
+    assert second["created_workspace"] is False
+    assert second["workspace_id"] == ws_id
+    assert second["added"] == []
+    assert len(second["skipped"]) == 3
+
+    listed = client.get("/api/admin/workspaces").json()["items"]
+    demo = [w for w in listed if w["id"] == ws_id]
+    assert len(demo) == 1
+    assert demo[0]["documents"] == 3
+    titles = {d["title"] for d in client.get(f"/api/admin/workspaces/{ws_id}/documents").json()["items"]}
+    assert titles == {"员工手册（演示版）", "差旅报销制度（演示版）", "IT 安全规范（演示版）"}
+
+    # A normal customer workspace must be untouched.
+    other = client.post("/api/admin/workspaces", json={"name": "客户库", "description": "正式"}).json()
+    assert client.get(f"/api/admin/workspaces/{other['id']}/documents").json()["items"] == []
+
+    client.cookies.clear()
+    login(client, "staff@example.com", "member-pass-1")
+    assert client.post("/api/admin/demo-workspace").status_code == 403

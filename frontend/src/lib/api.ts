@@ -125,6 +125,17 @@ export type BackupVerifyResult = {
   name?: string;
 };
 
+export type DemoSeedResult = {
+  workspace_id: string;
+  workspace_name: string;
+  workspace_description: string;
+  created_workspace: boolean;
+  added: { id: string; title: string; chars: number; chunks: number }[];
+  skipped: string[];
+  documents: { id: string; title: string; chunks: number }[];
+  sample_questions: string[];
+};
+
 export type ApiToken = {
   id: string;
   name: string;
@@ -191,6 +202,8 @@ export const api = {
   resetBrand: () =>
     request<BrandSettings>("/api/admin/brand", { method: "DELETE" }),
   acceptance: () => request<AcceptanceReport>("/api/admin/acceptance"),
+  demoWorkspace: () =>
+    request<DemoSeedResult>("/api/admin/demo-workspace", { method: "POST" }),
   me: () => request<SessionUser>("/api/admin/me"),
   login: (email: string, password: string) =>
     request<SessionUser & { token: string }>("/api/admin/login", {

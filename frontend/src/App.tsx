@@ -803,6 +803,7 @@ export default function App() {
           user={user}
           onClose={() => setSettingsOpen(false)}
           onBrandUpdated={(next) => setBrand(next)}
+          onWorkspacesChanged={() => void loadWorkspaces()}
           onSignedOut={() => {
             setSettingsOpen(false);
             setUser(null);
