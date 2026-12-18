@@ -281,3 +281,79 @@ def render_markdown(report: Dict[str, Any]) -> str:
 
 def report_json(report: Dict[str, Any]) -> str:
     return json.dumps(report, ensure_ascii=False, indent=2)
+
+def _csv_cell(value: Any) -> str:
+    text = str(value if value is not None else "").replace("\r\n", "\n").replace("\r", "\n")
+    return "'" + text if text[:1] in {"=", "+", "-", "@", "\t"} else text
+
+
+def build_handover_zip(db) -> tuple[str, bytes]:
+    """Build a handover archive from acceptance data, workspace list and audit."""
+    import csv
+    import io
+    import zipfile
+
+    from .audit_report import render_audit_csv
+
+    report = build_report(db)
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(report["generated_at"]))
+
+    workspaces = report.get("workspaces") or []
+    ws_buffer = io.StringIO()
+    ws_writer = csv.writer(ws_buffer, lineterminator="\r\n")
+    ws_writer.writerow(["知识库", "文档数", "片段数", "字符数"])
+    for ws in workspaces:
+        ws_writer.writerow(
+            [
+                _csv_cell(ws.get("name", "")),
+                ws.get("documents", 0),
+                ws.get("chunks", 0),
+                ws.get("characters", 0),
+            ]
+        )
+
+    total_audit_row = db.query_one("SELECT COUNT(*) AS n FROM audit_log")
+    total_audit = int(total_audit_row["n"]) if total_audit_row else 0
+    audit_rows = db.query(
+        "SELECT at, user_id, action, target, detail FROM audit_log "
+        "ORDER BY at DESC, id DESC LIMIT 2000"
+    )
+    audit_csv = "\ufeff" + render_audit_csv([dict(row) for row in audit_rows])
+    audit_name = "审计记录_最近2000条.csv"
+    trunc_note = (
+        f"审计记录共 {total_audit} 条，本包包含最近 {len(audit_rows)} 条。"
+        if total_audit > len(audit_rows)
+        else f"审计记录共 {total_audit} 条，已全部包含。"
+    )
+
+    brand = report.get("brand") or {}
+    overall = report.get("overall", "")
+    guide = "\n".join(
+        [
+            f"{brand.get('name', 'Knowledge Desk')} 交付归档说明",
+            "",
+            f"生成时间：{report.get('generated_at_text', '')}",
+            f"验收结论：{overall}",
+            "这是安装、自检和验收归档材料，不包含 API Key、密码或文档正文。",
+            "",
+            "包内文件：",
+            "1. 验收报告.md — 数据库、账号、配置与备份校验结论",
+            "2. 系统信息.json — 与验收报告同源的机器可读信息",
+            "3. 工作区清单.csv — 各知识库的文档数、片段数、字符数",
+            f"4. {audit_name} — 最近操作审计记录（{trunc_note}）",
+            "",
+            "建议：交付前由管理员登录「设置 → 验收」刷新自检并下载本归档包，",
+            "与合同、验收单一起保存；另请把最近一份数据库备份 zip 拷到另一台机器。",
+            "",
+        ]
+    )
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("验收报告.md", render_markdown(report))
+        zf.writestr("系统信息.json", report_json(report))
+        zf.writestr("工作区清单.csv", "\ufeff" + ws_buffer.getvalue())
+        zf.writestr(audit_name, audit_csv)
+        zf.writestr("交付说明.txt", guide)
+    filename = f"knowledge-desk-handover-{stamp}.zip"
+    return filename, buffer.getvalue()

@@ -54,6 +54,7 @@ const ACTION_LABEL: Record<string, string> = {
   "llm.reset": "恢复默认模型配置",
   "llm.test": "测试模型连接",
   "retrieval.check": "运行检索自测",
+  "handover.download": "下载交付归档包",
   "acceptance.report": "导出验收报告",
   "demo.seed": "创建演示知识库",
 };
@@ -1399,10 +1400,17 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
                     >
                       下载验收报告
                     </a>
+                    <a
+                      href="/api/admin/handover"
+                      className="rounded border border-slate-300 px-3 py-1.5 text-[11px] text-ink-600 hover:bg-slate-50"
+                    >
+                      下载交付归档包
+                    </a>
                   </div>
                   <p className="text-[10px] leading-relaxed text-ink-400">
                     报告只读取本机状态，不包含 API Key、密码或文档正文；下载会写入审计日志。
-                    建议交付前刷新一次自检并下载 Markdown 报告，随验收单一起归档。
+                    「交付归档包」是一个 zip：验收报告、系统信息、工作区清单、审计记录和交付说明，
+                    建议交付前刷新自检后下载，随验收单一起归档。
                   </p>
                   <div className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
                     <div className="rounded border border-slate-100 bg-slate-50 px-2 py-1.5">

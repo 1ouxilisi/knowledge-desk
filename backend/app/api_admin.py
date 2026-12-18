@@ -400,6 +400,19 @@ def acceptance_report(user: auth_mod.User = Depends(require_admin)) -> Dict[str,
     return acceptance_mod.build_report(state().db)
 
 
+@router.get("/handover")
+def handover_archive(user: auth_mod.User = Depends(require_admin)) -> Response:
+    """Download a zip with acceptance report, workspace list and audit CSV."""
+    st = state()
+    filename, payload = acceptance_mod.build_handover_zip(st.db)
+    st.db.audit(user.id, "handover.download", filename, f"{len(payload)} bytes")
+    return Response(
+        content=payload,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @router.get("/acceptance/report")
 def acceptance_report_download(user: auth_mod.User = Depends(require_admin)) -> Response:
     st = state()

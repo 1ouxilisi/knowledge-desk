@@ -996,3 +996,55 @@ def test_admin_retrieval_check_scores_cases_and_validates(client) -> None:
         "/api/admin/retrieval-check",
         json={"workspace_id": ws_id, "cases": "问题 | 关键词"},
     ).status_code == 403
+
+
+def test_admin_handover_zip_contains_reports_and_audit(client) -> None:
+    import zipfile
+
+    login(client)
+    assert client.post("/api/admin/demo-workspace").status_code == 200
+    assert client.post(
+        "/api/admin/workspaces", json={"name": "客户正式库", "description": "交付"}
+    ).status_code == 200
+
+    response = client.get("/api/admin/handover")
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("application/zip")
+    assert "knowledge-desk-handover-" in response.headers["content-disposition"]
+    archive = zipfile.ZipFile(io.BytesIO(response.content))
+    names = set(archive.namelist())
+    assert {
+        "验收报告.md",
+        "系统信息.json",
+        "工作区清单.csv",
+        "审计记录_最近2000条.csv",
+        "交付说明.txt",
+    } <= names
+
+    report_md = archive.read("验收报告.md").decode("utf-8")
+    assert "验收自检报告" in report_md
+    info = json.loads(archive.read("系统信息.json").decode("utf-8"))
+    assert info["counts"]["workspaces"] == 2
+    assert info["counts"]["documents"] == 3
+    assert "model" in info["system"]
+    workspaces_csv = archive.read("工作区清单.csv").decode("utf-8-sig")
+    assert "演示知识库" in workspaces_csv and "客户正式库" in workspaces_csv
+    assert workspaces_csv.splitlines()[0] == "知识库,文档数,片段数,字符数"
+    audit_csv = archive.read("审计记录_最近2000条.csv").decode("utf-8-sig")
+    assert "demo.seed" in audit_csv
+    guide = archive.read("交付说明.txt").decode("utf-8")
+    assert "不包含 API Key、密码或文档正文" in guide
+
+    # No secret values leaked into any archive member.
+    all_text = "".join(
+        archive.read(name).decode("utf-8", errors="ignore") for name in names
+    )
+    assert "admin-pass-1" not in all_text
+    assert "member-pass-1" not in all_text
+
+    logs = client.get("/api/admin/audit?limit=10").json()["items"]
+    assert any(item["action"] == "handover.download" for item in logs)
+
+    client.cookies.clear()
+    login(client, "staff@example.com", "member-pass-1")
+    assert client.get("/api/admin/handover").status_code == 403
