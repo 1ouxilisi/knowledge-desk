@@ -190,7 +190,11 @@ export default function App() {
     try {
       const payload = await api.workspaces();
       setWorkspaces(payload.items);
-      setWorkspaceId((current) => current ?? payload.items[0]?.id ?? null);
+      setWorkspaceId((current) =>
+        current && payload.items.some((ws) => ws.id === current)
+          ? current
+          : payload.items[0]?.id ?? null
+      );
     } catch {
       /* the login screen will surface a real failure */
     }

@@ -1154,3 +1154,28 @@ def test_acceptance_report_surfaces_failed_retrieval_cases(client) -> None:
     assert latest["failed_items"][0]["expected"] == "不存在的关键词XYZ"
     md = client.get("/api/admin/acceptance/report").text
     assert "未命中问题" in md and "不存在的关键词XYZ" in md
+
+
+def test_delete_workspace_api_is_admin_only_and_cascades(client) -> None:
+    login(client)
+    ws_id = client.post("/api/admin/workspaces", json={"name": "待删库"}).json()["id"]
+    upload = client.post(
+        f"/api/admin/workspaces/{ws_id}/documents",
+        files={"file": ("待删.md", "仓库入库规定：供应商送货到达后，仓管员应在两个小时内完成清点，核对数量与送货单一致后签字入库，发现差异当天上报采购与仓库主管处理。".encode(), "text/markdown")},
+    )
+    assert upload.status_code == 200, upload.text
+    assert client.get(f"/api/admin/workspaces/{ws_id}/documents").status_code == 200
+
+    client.cookies.clear()
+    login(client, "staff@example.com", "member-pass-1")
+    assert client.delete(f"/api/admin/workspaces/{ws_id}").status_code == 403
+
+    client.cookies.clear()
+    login(client)
+    removed = client.delete(f"/api/admin/workspaces/{ws_id}")
+    assert removed.status_code == 200, removed.text
+    assert removed.json() == {"deleted": ws_id}
+    assert client.get(f"/api/admin/workspaces/{ws_id}/documents").status_code == 404
+    assert client.delete(f"/api/admin/workspaces/{ws_id}").status_code == 404
+    logs = client.get("/api/admin/audit?limit=20").json()["items"]
+    assert any(item["action"] == "workspace.delete" and item["target"] == ws_id for item in logs)

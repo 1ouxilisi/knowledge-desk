@@ -30,6 +30,8 @@ export default function WorkspacePanel({
   const [preview, setPreview] = useState<DocumentChunks | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewError, setPreviewError] = useState("");
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   async function openPreview(doc: Doc) {
     if (!currentId) return;
@@ -107,6 +109,7 @@ export default function WorkspacePanel({
       const ws = await api.createWorkspace(name);
       setNewName("");
       setCreating(false);
+      setConfirmingDelete(false);
       await onRefresh();
       onSelect(ws.id);
     } catch (error) {
@@ -114,21 +117,82 @@ export default function WorkspacePanel({
     }
   }
 
+  async function deleteCurrent() {
+    if (!currentId || !current) return;
+    if (workspaces.length <= 1) {
+      setConfirmingDelete(false);
+      setNote({ kind: "err", text: "至少保留一个知识库；先新建一个再删除当前库" });
+      return;
+    }
+    setDeleting(true);
+    setNote(null);
+    try {
+      const name = current.name;
+      await api.deleteWorkspace(currentId);
+      setConfirmingDelete(false);
+      setPreview(null);
+      setPreviewError("");
+      await onRefresh();
+      setNote({ kind: "ok", text: `已删除知识库「${name}」` });
+    } catch (error) {
+      setNote({ kind: "err", text: (error as Error).message });
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   return (
     <div className="flex h-full flex-col">
       <div className="border-b border-slate-200/70 px-4 py-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="text-[12px] font-semibold tracking-wide text-ink-700">知识库</h2>
           {isAdmin && (
-            <button
-              type="button"
-              onClick={() => setCreating((value) => !value)}
-              className="rounded border border-slate-200 px-1.5 py-0.5 text-[10px] text-ink-500 hover:bg-slate-50"
-            >
-              {creating ? "取消" : "新建"}
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setCreating((value) => !value)}
+                className="rounded border border-slate-200 px-1.5 py-0.5 text-[10px] text-ink-500 hover:bg-slate-50"
+              >
+                {creating ? "取消" : "新建"}
+              </button>
+              {current && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmingDelete((value) => !value)}
+                  className="rounded border border-slate-200 px-1.5 py-0.5 text-[10px] text-ink-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                >
+                  {confirmingDelete ? "取消" : "删除"}
+                </button>
+              )}
+            </div>
           )}
         </div>
+
+        {confirmingDelete && current && (
+          <div className="mt-2 rounded border border-red-200 bg-red-50/70 p-2">
+            <p className="text-[10px] leading-relaxed text-red-700">
+              删除「{current.name}」？库内 {current.documents} 篇文档、{current.chunks} 个片段和成员授权会一并清除，不可恢复。
+            </p>
+            <div className="mt-1.5 flex gap-1.5">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void deleteCurrent()}
+                className="rounded bg-red-600 px-2 py-1 text-[10px] text-white disabled:opacity-40"
+              >
+                {deleting ? "删除中…" : "确认删除"}
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setConfirmingDelete(false)}
+                className="rounded border border-slate-200 bg-white px-2 py-1 text-[10px] text-ink-500"
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        )}
 
         {creating && (
           <div className="mt-2 flex gap-1">
@@ -154,6 +218,7 @@ export default function WorkspacePanel({
           onChange={(event) => {
             setPreview(null);
             setPreviewError("");
+            setConfirmingDelete(false);
             onSelect(event.target.value);
           }}
           className="mt-2 w-full rounded border border-slate-200 bg-white px-2 py-1.5 text-[12px] outline-none focus:border-accent-400"
