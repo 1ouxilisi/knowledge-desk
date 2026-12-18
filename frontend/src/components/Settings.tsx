@@ -10,6 +10,7 @@ import {
   type BackupVerifyResult,
   type FeedbackEntry,
   type LlmSettings,
+  type LlmTestResult,
   type Member,
   type QuotaItem,
   type QuotaSnapshot,
@@ -50,6 +51,7 @@ const ACTION_LABEL: Record<string, string> = {
   "brand.logo_reset": "移除品牌 Logo",
   "llm.update": "更新模型配置",
   "llm.reset": "恢复默认模型配置",
+  "llm.test": "测试模型连接",
   "acceptance.report": "导出验收报告",
   "demo.seed": "创建演示知识库",
 };
@@ -107,6 +109,8 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
   const [llmModel, setLlmModel] = useState("");
   const [llmApiKey, setLlmApiKey] = useState("");
   const [llmBusy, setLlmBusy] = useState(false);
+  const [llmTestBusy, setLlmTestBusy] = useState(false);
+  const [llmTest, setLlmTest] = useState<LlmTestResult | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState("member");
@@ -443,7 +447,37 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
     setLlmBaseUrl(result.base_url);
     setLlmModel(result.model);
     setLlmApiKey("");
+    setLlmTest(null);
     onRuntimeChanged?.();
+  }
+
+  async function testLlm() {
+    if (!llmBaseUrl.trim() || !llmModel.trim()) {
+      setNote({ kind: "err", text: "Base URL 和模型名称不能为空" });
+      return;
+    }
+    setLlmTestBusy(true);
+    try {
+      const result = await api.testLlm({
+        base_url: llmBaseUrl.trim(),
+        model: llmModel.trim(),
+        api_key: llmApiKey.trim(),
+      });
+      setLlmTest(result);
+      if (result.ok) {
+        setNote({
+          kind: "ok",
+          text: `模型连接成功（${result.latency_ms} ms），本次测试未保存配置`,
+        });
+      } else {
+        setNote({ kind: "err", text: result.error || "模型连接失败" });
+      }
+    } catch (error) {
+      setLlmTest(null);
+      setNote({ kind: "err", text: (error as Error).message });
+    } finally {
+      setLlmTestBusy(false);
+    }
   }
 
   async function saveLlm() {
@@ -1234,6 +1268,14 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
                     </button>
                     <button
                       type="button"
+                      disabled={llmTestBusy || llmBusy}
+                      onClick={() => void testLlm()}
+                      className="rounded border border-slate-300 px-3 py-1.5 text-[11px] text-ink-600 hover:bg-slate-50 disabled:opacity-40"
+                    >
+                      {llmTestBusy ? "测试中…" : "测试连接"}
+                    </button>
+                    <button
+                      type="button"
                       disabled={llmBusy}
                       onClick={() => void resetLlm()}
                       className="rounded border border-slate-200 px-3 py-1.5 text-[11px] text-ink-500 hover:bg-slate-50 disabled:opacity-40"
@@ -1241,6 +1283,23 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
                       恢复部署默认
                     </button>
                   </div>
+                  {llmTest && (
+                    <div
+                      className={[
+                        "mt-2 rounded px-3 py-2 text-[10px] leading-relaxed",
+                        llmTest.ok
+                          ? "bg-emerald-50 text-emerald-700"
+                          : "bg-red-50 text-red-600",
+                      ].join(" ")}
+                    >
+                      {llmTest.ok
+                        ? `连接成功 · ${llmTest.latency_ms} ms · ${llmTest.model} · 返回：${llmTest.reply_preview || "（空）"}`
+                        : `连接失败${llmTest.latency_ms ? ` · ${llmTest.latency_ms} ms` : ""}：${llmTest.error}`}
+                    </div>
+                  )}
+                  <p className="mt-2 text-[10px] leading-relaxed text-ink-400">
+                    「测试连接」用当前表单里的 Base URL / 模型发起一次最小请求；API Key 留空则用已保存的 Key，测试不会保存任何改动。
+                  </p>
                   <p className="mt-3 text-[10px] leading-relaxed text-ink-400">
                     部署默认：{llm.default_base_url} / {llm.default_model} /{" "}
                     {llm.default_has_api_key ? "已配置 Key" : "无 Key（离线模式）"}。

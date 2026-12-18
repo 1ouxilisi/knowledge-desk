@@ -72,6 +72,16 @@ export type LlmSettings = {
   max_model: number;
 };
 
+export type LlmTestResult = {
+  ok: boolean;
+  configured: boolean;
+  latency_ms: number;
+  model: string;
+  base_url: string;
+  reply_preview: string;
+  error: string;
+};
+
 export type BrandSettings = Brand & {
   has_logo: boolean;
   logo_url: string;
@@ -220,6 +230,11 @@ export const api = {
       body: JSON.stringify({ base_url, model, api_key }),
     }),
   resetLlm: () => request<LlmSettings>("/api/admin/llm", { method: "DELETE" }),
+  testLlm: (payload: { base_url?: string; model?: string; api_key?: string }) =>
+    request<LlmTestResult>("/api/admin/llm/test", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   brandSettings: () => request<BrandSettings>("/api/admin/brand"),
   updateBrand: (name: string, tagline: string) =>
     request<BrandSettings>("/api/admin/brand", {

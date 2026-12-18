@@ -8,6 +8,7 @@ workspaces. API keys are never returned to the browser; only masked hints are.
 from __future__ import annotations
 
 import os
+import time
 from typing import Any, Dict, Optional
 
 from .config import settings
@@ -134,6 +135,60 @@ def save(db, base_url: str, model: str, api_key: Optional[str] = None) -> None:
 
 def reset(db) -> None:
     db.execute("DELETE FROM settings WHERE key IN (?, ?, ?)", _KEYS)
+
+
+def probe(
+    db,
+    base_url: Optional[str] = None,
+    model: Optional[str] = None,
+    api_key: Optional[str] = None,
+    timeout: int = 20,
+) -> Dict[str, Any]:
+    """Send one minimal chat request using draft values or the saved config."""
+    current = effective(db)
+    raw_url = _clean(base_url) if base_url is not None and _clean(base_url) else current["base_url"]
+    raw_model = _clean(model) if model is not None and _clean(model) else current["model"]
+    key = _clean(api_key or "") or current["api_key"]
+    url, model_name, key = validate(raw_url, raw_model, key)
+    if not key:
+        return {
+            "ok": False,
+            "configured": False,
+            "latency_ms": 0,
+            "model": model_name,
+            "base_url": url,
+            "reply_preview": "",
+            "error": "未配置 API Key（当前为离线提取模式）",
+        }
+    from .rag.llm import OpenAICompatProvider
+
+    started = time.monotonic()
+    try:
+        provider = OpenAICompatProvider(url, key, model_name, timeout=timeout)
+        reply = provider.chat(
+            [{"role": "user", "content": "Reply with OK only."}], temperature=0
+        )
+        elapsed = int((time.monotonic() - started) * 1000)
+        return {
+            "ok": True,
+            "configured": True,
+            "latency_ms": elapsed,
+            "model": model_name,
+            "base_url": url,
+            "reply_preview": (reply or "")[:80],
+            "error": "",
+        }
+    except Exception as exc:  # network, HTTP status, malformed response...
+        elapsed = int((time.monotonic() - started) * 1000)
+        return {
+            "ok": False,
+            "configured": True,
+            "latency_ms": elapsed,
+            "model": model_name,
+            "base_url": url,
+            "reply_preview": "",
+            "error": f"{type(exc).__name__}: {str(exc)[:240]}",
+        }
 
 
 def apply_overrides(db) -> Dict[str, Any]:

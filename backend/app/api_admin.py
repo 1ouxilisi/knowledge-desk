@@ -268,6 +268,33 @@ def put_llm_settings(
     return llm_config.payload(st.db)
 
 
+class LlmTestRequest(BaseModel):
+    base_url: Optional[str] = Field(default=None, max_length=llm_config.MAX_BASE_URL)
+    model: Optional[str] = Field(default=None, max_length=llm_config.MAX_MODEL)
+    api_key: Optional[str] = Field(default=None, max_length=llm_config.MAX_API_KEY)
+
+
+@router.post("/llm/test")
+def test_llm_settings(
+    req: Optional[LlmTestRequest] = None,
+    user: auth_mod.User = Depends(require_admin),
+) -> Dict[str, Any]:
+    """Test the saved config or draft values without saving anything."""
+    st = state()
+    data = req or LlmTestRequest()
+    try:
+        result = llm_config.probe(st.db, data.base_url, data.model, data.api_key)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    st.db.audit(
+        user.id,
+        "llm.test",
+        result["model"][:llm_config.MAX_MODEL],
+        f"ok={result['ok']}, {result['latency_ms']}ms",
+    )
+    return result
+
+
 @router.delete("/llm")
 def reset_llm_settings(user: auth_mod.User = Depends(require_admin)) -> Dict[str, Any]:
     st = state()

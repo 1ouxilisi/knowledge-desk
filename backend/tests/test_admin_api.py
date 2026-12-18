@@ -875,3 +875,67 @@ def test_admin_llm_settings_trigger_runtime_reload_hook(client) -> None:
         assert calls == ["reload", "reload"]
     finally:
         api_admin.set_llm_runtime_hook(None)
+
+
+def test_admin_llm_connection_probe_uses_draft_and_saved_key(client, monkeypatch) -> None:
+    from app import llm_config
+    from app.rag import llm as llm_mod
+
+    calls: list[dict] = []
+
+    def fake_chat(self, messages, temperature=0.2):
+        calls.append({"base_url": self.base_url, "model": self.model, "key": self.api_key})
+        return "OK"
+
+    monkeypatch.setattr(llm_mod.OpenAICompatProvider, "chat", fake_chat)
+    login(client)
+
+    # Offline mode: no key -> not an exception, a structured result.
+    offline = client.post("/api/admin/llm/test", json={})
+    assert offline.status_code == 200
+    assert offline.json()["ok"] is False
+    assert offline.json()["configured"] is False
+
+    saved = client.put(
+        "/api/admin/llm",
+        json={
+            "base_url": "https://api.example.com/v1",
+            "model": "saved-model",
+            "api_key": "sk-saved-probe-key",
+        },
+    )
+    assert saved.status_code == 200
+    try:
+        # Draft URL/model with blank key falls back to the saved key.
+        result = client.post(
+            "/api/admin/llm/test",
+            json={"base_url": "https://draft.example.com/v1/", "model": "draft-model", "api_key": ""},
+        ).json()
+        assert result["ok"] is True
+        assert result["configured"] is True
+        assert result["model"] == "draft-model"
+        assert result["base_url"] == "https://draft.example.com/v1"
+        assert result["reply_preview"] == "OK"
+        assert result["latency_ms"] >= 0
+        assert calls[-1] == {
+            "base_url": "https://draft.example.com/v1",
+            "model": "draft-model",
+            "key": "sk-saved-probe-key",
+        }
+
+        # Draft API key overrides the saved one for this test only.
+        assert client.post(
+            "/api/admin/llm/test",
+            json={"model": "draft-model", "api_key": "sk-draft-key"},
+        ).json()["ok"] is True
+        assert calls[-1]["key"] == "sk-draft-key"
+        assert llm_config.effective(client.db)["api_key"] == "sk-saved-probe-key"
+
+        bad = client.post("/api/admin/llm/test", json={"base_url": "ftp://bad"})
+        assert bad.status_code == 400
+
+        client.cookies.clear()
+        login(client, "staff@example.com", "member-pass-1")
+        assert client.post("/api/admin/llm/test", json={}).status_code == 403
+    finally:
+        llm_config.reset(client.db)
