@@ -9,6 +9,7 @@ import {
   type BrandSettings,
   type BackupVerifyResult,
   type FeedbackEntry,
+  type LlmSettings,
   type Member,
   type QuotaItem,
   type QuotaSnapshot,
@@ -23,6 +24,7 @@ type Props = {
   onSignedOut: () => void;
   onBrandUpdated?: (brand: Brand) => void;
   onWorkspacesChanged?: () => void;
+  onRuntimeChanged?: () => void;
 };
 
 const ACTION_LABEL: Record<string, string> = {
@@ -46,13 +48,15 @@ const ACTION_LABEL: Record<string, string> = {
   "brand.reset": "重置品牌",
   "brand.logo_update": "更新品牌 Logo",
   "brand.logo_reset": "移除品牌 Logo",
+  "llm.update": "更新模型配置",
+  "llm.reset": "恢复默认模型配置",
   "acceptance.report": "导出验收报告",
   "demo.seed": "创建演示知识库",
 };
 
-const TABS = ["成员", "品牌", "验收", "演示", "令牌", "反馈", "审计", "备份"] as const;
+const TABS = ["成员", "品牌", "模型", "验收", "演示", "令牌", "反馈", "审计", "备份"] as const;
 
-export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, onWorkspacesChanged }: Props) {
+export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, onWorkspacesChanged, onRuntimeChanged }: Props) {
   const [tab, setTab] = useState<(typeof TABS)[number]>("成员");
   const [members, setMembers] = useState<Member[]>([]);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
@@ -98,6 +102,11 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
   const [acceptanceBusy, setAcceptanceBusy] = useState(false);
   const [demo, setDemo] = useState<DemoSeedResult | null>(null);
   const [demoBusy, setDemoBusy] = useState(false);
+  const [llm, setLlm] = useState<LlmSettings | null>(null);
+  const [llmBaseUrl, setLlmBaseUrl] = useState("");
+  const [llmModel, setLlmModel] = useState("");
+  const [llmApiKey, setLlmApiKey] = useState("");
+  const [llmBusy, setLlmBusy] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState("member");
@@ -111,7 +120,7 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
       const me = await api.me();
       setMyQuota(me.quota ?? null);
       if (isAdmin) {
-        const [m, a, w, q, lx, f, tk, bk, br, ac] = await Promise.all([
+        const [m, a, w, q, lx, f, tk, bk, br, ac, lm] = await Promise.all([
           api.members(),
           api.audit(150),
           api.workspaces(),
@@ -122,6 +131,7 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
           api.backups(),
           api.brandSettings(),
           api.acceptance(),
+          api.llmSettings(),
         ]);
         setMembers(m.items);
         setAudit(a.items);
@@ -142,6 +152,10 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
         setBrandMaxLogoKb(br.max_logo_kb);
         setBrandLogoVersion((v) => v + 1);
         setAcceptance(ac);
+        setLlm(lm);
+        setLlmBaseUrl(lm.base_url);
+        setLlmModel(lm.model);
+        setLlmApiKey("");
         setFeedback(f.items);
         setFeedbackTotal(f.total);
         setFeedbackCounts(f.counts);
@@ -421,6 +435,44 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
       setNote({ kind: "err", text: (error as Error).message });
     } finally {
       setBrandBusy(false);
+    }
+  }
+
+  function applyLlmResult(result: LlmSettings) {
+    setLlm(result);
+    setLlmBaseUrl(result.base_url);
+    setLlmModel(result.model);
+    setLlmApiKey("");
+    onRuntimeChanged?.();
+  }
+
+  async function saveLlm() {
+    if (!llmBaseUrl.trim() || !llmModel.trim()) {
+      setNote({ kind: "err", text: "Base URL 和模型名称不能为空" });
+      return;
+    }
+    setLlmBusy(true);
+    try {
+      const result = await api.updateLlm(llmBaseUrl.trim(), llmModel.trim(), llmApiKey.trim());
+      applyLlmResult(result);
+      setNote({ kind: "ok", text: "模型配置已保存并立即生效，无需重启" });
+    } catch (error) {
+      setNote({ kind: "err", text: (error as Error).message });
+    } finally {
+      setLlmBusy(false);
+    }
+  }
+
+  async function resetLlm() {
+    setLlmBusy(true);
+    try {
+      const result = await api.resetLlm();
+      applyLlmResult(result);
+      setNote({ kind: "ok", text: "已恢复部署环境变量里的默认模型配置" });
+    } catch (error) {
+      setNote({ kind: "err", text: (error as Error).message });
+    } finally {
+      setLlmBusy(false);
     }
   }
 
@@ -1112,6 +1164,95 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
                     {audit.length === 0 && <p className="text-[11px] text-ink-300">暂无记录。</p>}
                   </ul>
                 </>
+              )}
+            </div>
+          )}
+
+          {tab === "模型" && (
+            <div className="space-y-4">
+              {!isAdmin ? (
+                <p className="text-[11px] text-ink-400">仅管理员可修改模型配置。</p>
+              ) : llm ? (
+                <section>
+                  <h3 className="text-[11px] font-medium text-ink-600">在线模型（OpenAI 兼容）</h3>
+                  <p className="mt-1 text-[10px] leading-relaxed text-ink-400">
+                    只改对话、Agent、任务与重排使用的模型端点；保存后立即生效，不用重启。
+                    嵌入模型仍由部署环境变量决定，换嵌入模型需要重启并重建索引。
+                  </p>
+                  <div className="mt-2 rounded border border-slate-100 bg-slate-50 px-3 py-2 text-[11px] text-ink-600">
+                    {llm.configured
+                      ? `当前生效：在线模型 ${llm.model}`
+                      : "当前生效：离线提取模式（未配置 API Key）"}
+                    <span className="ml-1 text-[10px] text-ink-400">
+                      Key：{llm.has_api_key ? llm.api_key_masked : "未配置"}
+                      {llm.key_source === "database"
+                        ? "（后台保存）"
+                        : llm.key_source === "env"
+                        ? "（环境变量）"
+                        : ""}
+                    </span>
+                  </div>
+                  <label className="mt-3 block text-[11px] font-medium text-ink-600">
+                    Base URL
+                    <input
+                      value={llmBaseUrl}
+                      onChange={(event) => setLlmBaseUrl(event.target.value)}
+                      maxLength={llm.max_base_url}
+                      placeholder="https://api.openai.com/v1"
+                      className="mt-1 w-full rounded border border-slate-200 px-2 py-1.5 text-[12px] outline-none focus:border-accent-400"
+                    />
+                  </label>
+                  <label className="mt-3 block text-[11px] font-medium text-ink-600">
+                    模型名称
+                    <input
+                      value={llmModel}
+                      onChange={(event) => setLlmModel(event.target.value)}
+                      maxLength={llm.max_model}
+                      placeholder="例如：gpt-4o-mini / deepseek-chat"
+                      className="mt-1 w-full rounded border border-slate-200 px-2 py-1.5 text-[12px] outline-none focus:border-accent-400"
+                    />
+                  </label>
+                  <label className="mt-3 block text-[11px] font-medium text-ink-600">
+                    API Key
+                    <input
+                      type="password"
+                      value={llmApiKey}
+                      onChange={(event) => setLlmApiKey(event.target.value)}
+                      autoComplete="new-password"
+                      placeholder={`留空保持不变（当前：${llm.has_api_key ? llm.api_key_masked : "未配置"}）`}
+                      className="mt-1 w-full rounded border border-slate-200 px-2 py-1.5 text-[12px] outline-none focus:border-accent-400"
+                    />
+                  </label>
+                  <div className="mt-3 flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={llmBusy}
+                      onClick={() => void saveLlm()}
+                      className="rounded bg-ink-900 px-3 py-1.5 text-[11px] text-white disabled:opacity-40"
+                    >
+                      {llmBusy ? "保存中…" : "保存并生效"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={llmBusy}
+                      onClick={() => void resetLlm()}
+                      className="rounded border border-slate-200 px-3 py-1.5 text-[11px] text-ink-500 hover:bg-slate-50 disabled:opacity-40"
+                    >
+                      恢复部署默认
+                    </button>
+                  </div>
+                  <p className="mt-3 text-[10px] leading-relaxed text-ink-400">
+                    部署默认：{llm.default_base_url} / {llm.default_model} /{" "}
+                    {llm.default_has_api_key ? "已配置 Key" : "无 Key（离线模式）"}。
+                    API Key 只写不读，明文保存在本机 SQLite 并随备份走，页面只显示掩码。
+                  </p>
+                  <p className="mt-1 text-[10px] leading-relaxed text-ink-300">
+                    嵌入模型：{llm.embedding_model || "未配置（本地 / 哈希嵌入）"}，当前
+                    {llm.live_embedding ? "走 API" : "走本地或哈希嵌入"}；该项只读，由环境变量控制。
+                  </p>
+                </section>
+              ) : (
+                <p className="text-[11px] text-ink-400">正在读取模型配置…</p>
               )}
             </div>
           )}

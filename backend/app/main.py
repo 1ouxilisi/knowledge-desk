@@ -61,6 +61,7 @@ from .followup import retrieval_query as rewrite_followup_query
 from .idempotency import IdempotencyStore, default_limit, default_ttl_seconds
 from . import feedback as feedback_mod
 from . import lexicon
+from . import llm_config
 from .ingest import UnsupportedFile, parse_upload
 from .limits import LIMITER, client_key, token_from_env
 from .metrics import METRICS
@@ -96,6 +97,7 @@ if EPHEMERAL:
     store = KnowledgeStore(settings.chunk_size, settings.chunk_overlap)
 else:
     _database = Database(default_db_path())
+    llm_config.apply_overrides(_database)
     lexicon.load_persisted_terms(_database)
     METRICS.attach(_database)
     _bootstrap_ws = default_workspace(_database)
@@ -130,6 +132,17 @@ else:
 TASK_STORE = AgentTaskStore(_task_database)
 provider = build_provider()
 AGENT_TASKS = TaskRuntime(TASK_STORE, provider)
+
+
+def _reload_llm_runtime() -> None:
+    """Apply saved LLM settings and swap the live provider in place."""
+    global provider
+    llm_config.apply_overrides(None if EPHEMERAL else _database)
+    provider = build_provider()
+    AGENT_TASKS.provider = provider
+
+
+api_admin.set_llm_runtime_hook(_reload_llm_runtime)
 
 def _backup_worker(application: FastAPI) -> None:
     """Create one due backup at boot and then check every five minutes."""

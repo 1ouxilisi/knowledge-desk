@@ -759,3 +759,119 @@ def test_demo_workspace_seed_is_idempotent_and_admin_only(client) -> None:
     client.cookies.clear()
     login(client, "staff@example.com", "member-pass-1")
     assert client.post("/api/admin/demo-workspace").status_code == 403
+
+
+def test_admin_llm_settings_persist_mask_and_apply(client) -> None:
+    from app import llm_config
+    from app.config import settings
+    from app.rag.llm import build_provider
+
+    login(client)
+    initial = client.get("/api/admin/llm")
+    assert initial.status_code == 200
+    baseline = initial.json()
+    assert baseline["model"] == "gpt-4o-mini"
+    assert baseline["configured"] == baseline["default_has_api_key"]
+    assert baseline["customized"] is False
+    assert "api_key" not in baseline
+
+    secret = "sk-test-secret-9876"
+    try:
+        saved = client.put(
+            "/api/admin/llm",
+            json={
+                "base_url": "https://api.example.com/v1/",
+                "model": "qwen-max",
+                "api_key": secret,
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        body = saved.json()
+        assert body["base_url"] == "https://api.example.com/v1"
+        assert body["model"] == "qwen-max"
+        assert body["configured"] is True
+        assert body["has_api_key"] is True
+        assert body["key_source"] == "database"
+        assert body["customized"] is True
+        assert body["api_key_masked"].endswith("9876")
+        assert secret not in saved.text
+        assert llm_config.effective(client.db)["api_key"] == secret
+
+        # Blank key on a later save keeps the stored key.
+        kept = client.put(
+            "/api/admin/llm",
+            json={"base_url": "https://api.example.com/v1", "model": "qwen-plus", "api_key": ""},
+        )
+        assert kept.status_code == 200
+        assert kept.json()["model"] == "qwen-plus"
+        assert llm_config.effective(client.db)["api_key"] == secret
+
+        assert client.put(
+            "/api/admin/llm",
+            json={"base_url": "ftp://example.com", "model": "x"},
+        ).status_code == 400
+        assert client.put(
+            "/api/admin/llm",
+            json={"base_url": "https://api.example.com/v1", "model": "   "},
+        ).status_code == 400
+
+        previous = (settings.api_key, settings.base_url, settings.model)
+        try:
+            llm_config.apply_overrides(client.db)
+            assert settings.live_llm is True
+            assert settings.model == "qwen-plus"
+            assert settings.base_url == "https://api.example.com/v1"
+            assert settings.api_key == secret
+            assert build_provider().name == "live"
+        finally:
+            reset = client.delete("/api/admin/llm")
+            assert reset.status_code == 200
+            after = reset.json()
+            assert after["customized"] is False
+            assert after["configured"] == baseline["default_has_api_key"]
+            assert after["model"] == "gpt-4o-mini"
+            assert after["base_url"] == baseline["default_base_url"]
+            llm_config.apply_overrides(client.db)
+            assert (settings.api_key, settings.base_url, settings.model) == previous
+
+        client.cookies.clear()
+        login(client, "staff@example.com", "member-pass-1")
+        assert client.get("/api/admin/llm").status_code == 403
+        assert client.put(
+            "/api/admin/llm",
+            json={"base_url": "https://api.example.com/v1", "model": "x"},
+        ).status_code == 403
+        assert client.delete("/api/admin/llm").status_code == 403
+    finally:
+        # Never leak runtime settings into other tests even if an assertion fails.
+        llm_config.reset(client.db)
+        llm_config.apply_overrides(client.db)
+
+
+def test_admin_llm_settings_trigger_runtime_reload_hook(client) -> None:
+    calls: list[str] = []
+
+    def hook() -> None:
+        calls.append("reload")
+
+    api_admin.set_llm_runtime_hook(hook)
+    try:
+        login(client)
+        saved = client.put(
+            "/api/admin/llm",
+            json={"base_url": "https://api.example.com/v1", "model": "hot-model", "api_key": "sk-12345678"},
+        )
+        assert saved.status_code == 200
+        assert calls == ["reload"]
+        reset = client.delete("/api/admin/llm")
+        assert reset.status_code == 200
+        assert calls == ["reload", "reload"]
+        # Invalid input must not reload the provider.
+        bad = client.put(
+            "/api/admin/llm",
+            json={"base_url": "not-a-url", "model": "x"},
+        )
+        assert bad.status_code == 400
+        assert calls == ["reload", "reload"]
+    finally:
+        api_admin.set_llm_runtime_hook(None)

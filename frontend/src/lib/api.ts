@@ -55,6 +55,23 @@ export type Member = { id: string; email: string; role: string; created_at: numb
 
 export type WorkspaceMember = { user_id: string; email: string; created_at: number };
 
+export type LlmSettings = {
+  base_url: string;
+  model: string;
+  configured: boolean;
+  has_api_key: boolean;
+  api_key_masked: string;
+  key_source: "database" | "env" | "none";
+  customized: boolean;
+  default_base_url: string;
+  default_model: string;
+  default_has_api_key: boolean;
+  embedding_model: string;
+  live_embedding: boolean;
+  max_base_url: number;
+  max_model: number;
+};
+
 export type BrandSettings = Brand & {
   has_logo: boolean;
   logo_url: string;
@@ -196,6 +213,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   brand: () => request<Brand>("/api/brand"),
+  llmSettings: () => request<LlmSettings>("/api/admin/llm"),
+  updateLlm: (base_url: string, model: string, api_key: string) =>
+    request<LlmSettings>("/api/admin/llm", {
+      method: "PUT",
+      body: JSON.stringify({ base_url, model, api_key }),
+    }),
+  resetLlm: () => request<LlmSettings>("/api/admin/llm", { method: "DELETE" }),
   brandSettings: () => request<BrandSettings>("/api/admin/brand"),
   updateBrand: (name: string, tagline: string) =>
     request<BrandSettings>("/api/admin/brand", {

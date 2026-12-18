@@ -24,6 +24,7 @@ from . import backup_store
 from . import demo_seed
 from . import auth as auth_mod
 from . import lexicon as lexicon_mod
+from . import llm_config
 from . import branding as branding_mod
 from . import quota as quota_mod
 from . import feedback as feedback_mod
@@ -65,6 +66,15 @@ class AdminState:
 
 
 _state: Optional[AdminState] = None
+
+
+_llm_runtime_hook = None
+
+
+def set_llm_runtime_hook(hook) -> None:
+    """Registered by app.main so admin edits take effect without a restart."""
+    global _llm_runtime_hook
+    _llm_runtime_hook = hook
 
 
 def install(db: Database, registry: StoreRegistry, max_upload_mb: int) -> None:
@@ -225,6 +235,47 @@ def put_lexicon(
         "max_terms": lexicon_mod.MAX_TERMS,
         "rebuilt_workspaces": len(workspaces),
     }
+
+
+class LlmUpdate(BaseModel):
+    base_url: str = Field(min_length=1, max_length=llm_config.MAX_BASE_URL)
+    model: str = Field(min_length=1, max_length=llm_config.MAX_MODEL)
+    api_key: Optional[str] = Field(default=None, max_length=llm_config.MAX_API_KEY)
+
+
+@router.get("/llm")
+def get_llm_settings(user: auth_mod.User = Depends(require_admin)) -> Dict[str, Any]:
+    return llm_config.payload(state().db)
+
+
+@router.put("/llm")
+def put_llm_settings(
+    req: LlmUpdate, user: auth_mod.User = Depends(require_admin)
+) -> Dict[str, Any]:
+    st = state()
+    try:
+        llm_config.save(st.db, req.base_url, req.model, req.api_key)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if _llm_runtime_hook is not None:
+        _llm_runtime_hook()
+    st.db.audit(
+        user.id,
+        "llm.update",
+        req.model.strip()[:llm_config.MAX_MODEL],
+        f"base_url={req.base_url.strip().rstrip('/')[:llm_config.MAX_BASE_URL]}, key={'updated' if (req.api_key or '').strip() else 'kept'}",
+    )
+    return llm_config.payload(st.db)
+
+
+@router.delete("/llm")
+def reset_llm_settings(user: auth_mod.User = Depends(require_admin)) -> Dict[str, Any]:
+    st = state()
+    llm_config.reset(st.db)
+    if _llm_runtime_hook is not None:
+        _llm_runtime_hook()
+    st.db.audit(user.id, "llm.reset", "", "")
+    return llm_config.payload(st.db)
 
 
 class BrandUpdate(BaseModel):

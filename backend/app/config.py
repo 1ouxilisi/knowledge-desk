@@ -22,7 +22,7 @@ def _bool(name: str, default: bool) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
-@dataclass(frozen=True)
+@dataclass
 class Settings:
     # LLM (any OpenAI-compatible endpoint: OpenAI, DeepSeek, Moonshot, vLLM...)
     api_key: str = os.environ.get("RAG_API_KEY", "").strip()

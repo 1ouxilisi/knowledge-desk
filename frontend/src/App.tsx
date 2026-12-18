@@ -811,6 +811,7 @@ export default function App() {
           onClose={() => setSettingsOpen(false)}
           onBrandUpdated={(next) => setBrand(next)}
           onWorkspacesChanged={() => void loadWorkspaces()}
+          onRuntimeChanged={() => void refresh()}
           onSignedOut={() => {
             setSettingsOpen(false);
             setUser(null);

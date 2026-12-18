@@ -588,12 +588,11 @@ class OpenAICompatProvider:
 
 
 def build_provider() -> LLMProvider:
-    api_key = os.environ.get("RAG_API_KEY", "").strip()
-    if not api_key:
+    from ..config import settings
+
+    if not settings.api_key:
         return MockProvider()
-    base_url = os.environ.get("RAG_BASE_URL", "https://api.openai.com/v1").strip()
-    model = os.environ.get("RAG_MODEL", "gpt-4o-mini").strip()
-    return OpenAICompatProvider(base_url, api_key, model)
+    return OpenAICompatProvider(settings.base_url, settings.api_key, settings.model)
 
 
 def provider_with_fallback() -> tuple[LLMProvider, MockProvider]:
