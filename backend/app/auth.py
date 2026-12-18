@@ -69,6 +69,7 @@ class User:
     role: str
     created_at: float
     daily_quota: Optional[int] = None
+    last_login_at: Optional[float] = None
 
     @property
     def is_admin(self) -> bool:
@@ -98,13 +99,15 @@ def authenticate(db: Database, email: str, password: str) -> Optional[User]:
     row = find_user_by_email(db, email)
     if row is None or not verify_password(password, row["password_hash"]):
         return None
-    db.execute("UPDATE users SET last_login_at=? WHERE id=?", (time.time(), row["id"]))
+    now = time.time()
+    db.execute("UPDATE users SET last_login_at=? WHERE id=?", (now, row["id"]))
     return User(
         id=row["id"],
         email=row["email"],
         role=row["role"],
         created_at=row["created_at"],
         daily_quota=row["daily_quota"],
+        last_login_at=now,
     )
 
 
@@ -118,6 +121,7 @@ def get_user(db: Database, user_id: str) -> Optional[User]:
         role=row["role"],
         created_at=row["created_at"],
         daily_quota=row["daily_quota"],
+        last_login_at=row["last_login_at"],
     )
 
 
@@ -129,6 +133,7 @@ def list_users(db: Database) -> list[User]:
             role=r["role"],
             created_at=r["created_at"],
             daily_quota=r["daily_quota"],
+            last_login_at=r["last_login_at"],
         )
         for r in db.query("SELECT * FROM users ORDER BY created_at")
     ]
@@ -195,6 +200,7 @@ def resolve_session(db: Database, token: str) -> Optional[User]:
         role=row["role"],
         created_at=row["created_at"],
         daily_quota=row["daily_quota"],
+        last_login_at=row["last_login_at"],
     )
 
 

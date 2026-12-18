@@ -1258,3 +1258,59 @@ def test_acceptance_report_checks_index_consistency_and_usage_summary(client) ->
     assert body["overall"] == "fail" and body["ok"] is False
     assert body["data_quality"]["mismatched_documents"] == 1
     assert body["data_quality"]["declared_chunks"] > body["data_quality"]["actual_chunks"]
+
+
+def test_workspace_rename_preserves_description_and_requires_admin(client) -> None:
+    login(client)
+    created = client.post(
+        "/api/admin/workspaces", json={"name": "旧名称", "description": "保留说明"}
+    ).json()
+    ws_id = created["id"]
+    patched = client.patch(f"/api/admin/workspaces/{ws_id}", json={"name": "新名称"})
+    assert patched.status_code == 200 and patched.json() == {"ok": True}
+    ws = next(w for w in client.get("/api/admin/workspaces").json()["items"] if w["id"] == ws_id)
+    assert ws["name"] == "新名称" and ws["description"] == "保留说明"
+    logs = client.get("/api/admin/audit?limit=20").json()["items"]
+    assert any(l["action"] == "workspace.update" and l["target"] == ws_id for l in logs)
+
+    client.cookies.clear()
+    login(client, "staff@example.com", "member-pass-1")
+    assert client.patch(f"/api/admin/workspaces/{ws_id}", json={"name": "越权"}).status_code == 403
+    client.cookies.clear()
+    login(client)
+    assert client.patch("/api/admin/workspaces/missing", json={"name": "x"}).status_code == 404
+
+
+def test_member_last_login_and_password_reset_invalidates_old_session(client) -> None:
+    login(client)
+    created = client.post(
+        "/api/admin/users",
+        json={"email": "login-meta@example.com", "password": "old-pass-123", "role": "member"},
+    ).json()
+    user_id = created["id"]
+    row = next(m for m in client.get("/api/admin/users").json()["items"] if m["id"] == user_id)
+    assert row["last_login_at"] is None
+
+    client.cookies.clear()
+    old_session = login(client, "login-meta@example.com", "old-pass-123")
+    assert client.get("/api/admin/me").status_code == 200
+
+    client.cookies.clear()
+    login(client)
+    row = next(m for m in client.get("/api/admin/users").json()["items"] if m["id"] == user_id)
+    assert isinstance(row["last_login_at"], float) and row["last_login_at"] > 0
+
+    assert client.post(
+        f"/api/admin/users/{user_id}/password", json={"password": "new-pass-456"}
+    ).status_code == 200
+    # Old session token stops working immediately after reset.
+    assert client.get(
+        "/api/admin/me", headers={"Authorization": f"Bearer {old_session}"}
+    ).status_code == 401
+    client.cookies.clear()
+    assert client.post(
+        "/api/admin/login",
+        json={"email": "login-meta@example.com", "password": "old-pass-123"},
+    ).status_code == 401
+    login(client, "login-meta@example.com", "new-pass-456")
+    assert client.get("/api/admin/me").status_code == 200

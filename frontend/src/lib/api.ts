@@ -53,7 +53,7 @@ export type BatchUploadResult = {
   total: number;
 };
 
-export type Member = { id: string; email: string; role: string; created_at: number; daily_quota: number | null };
+export type Member = { id: string; email: string; role: string; created_at: number; daily_quota: number | null; last_login_at: number | null };
 
 export type WorkspaceMember = { user_id: string; email: string; created_at: number };
 

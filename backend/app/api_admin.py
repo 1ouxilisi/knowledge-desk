@@ -899,6 +899,7 @@ def get_users(user: auth_mod.User = Depends(require_admin)) -> Dict[str, Any]:
                 "role": u.role,
                 "created_at": u.created_at,
                 "daily_quota": u.daily_quota,
+                "last_login_at": u.last_login_at,
             }
             for u in auth_mod.list_users(st.db)
         ]

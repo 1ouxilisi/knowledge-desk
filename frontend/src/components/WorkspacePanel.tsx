@@ -32,6 +32,9 @@ export default function WorkspacePanel({
   const [previewError, setPreviewError] = useState("");
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [renamingBusy, setRenamingBusy] = useState(false);
 
   async function openPreview(doc: Doc) {
     if (!currentId) return;
@@ -110,10 +113,32 @@ export default function WorkspacePanel({
       setNewName("");
       setCreating(false);
       setConfirmingDelete(false);
+      setRenaming(false);
       await onRefresh();
       onSelect(ws.id);
     } catch (error) {
       setNote({ kind: "err", text: (error as Error).message });
+    }
+  }
+
+  async function renameCurrent() {
+    if (!currentId || !current) return;
+    const name = renameDraft.trim();
+    if (!name) {
+      setNote({ kind: "err", text: "知识库名称不能为空" });
+      return;
+    }
+    setRenamingBusy(true);
+    setNote(null);
+    try {
+      await api.renameWorkspace(currentId, name, current.description);
+      setRenaming(false);
+      await onRefresh();
+      setNote({ kind: "ok", text: `知识库已改名为「${name}」` });
+    } catch (error) {
+      setNote({ kind: "err", text: (error as Error).message });
+    } finally {
+      setRenamingBusy(false);
     }
   }
 
@@ -130,6 +155,7 @@ export default function WorkspacePanel({
       const name = current.name;
       await api.deleteWorkspace(currentId);
       setConfirmingDelete(false);
+      setRenaming(false);
       setPreview(null);
       setPreviewError("");
       await onRefresh();
@@ -156,17 +182,54 @@ export default function WorkspacePanel({
                 {creating ? "取消" : "新建"}
               </button>
               {current && (
-                <button
-                  type="button"
-                  onClick={() => setConfirmingDelete((value) => !value)}
-                  className="rounded border border-slate-200 px-1.5 py-0.5 text-[10px] text-ink-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
-                >
-                  {confirmingDelete ? "取消" : "删除"}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRenaming((value) => !value);
+                      setRenameDraft(current.name);
+                      setConfirmingDelete(false);
+                    }}
+                    className="rounded border border-slate-200 px-1.5 py-0.5 text-[10px] text-ink-500 hover:bg-slate-50"
+                  >
+                    {renaming ? "取消" : "重命名"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmingDelete((value) => !value);
+                      setRenaming(false);
+                    }}
+                    className="rounded border border-slate-200 px-1.5 py-0.5 text-[10px] text-ink-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                  >
+                    {confirmingDelete ? "取消" : "删除"}
+                  </button>
+                </>
               )}
             </div>
           )}
         </div>
+
+        {renaming && current && (
+          <div className="mt-2 flex gap-1">
+            <input
+              value={renameDraft}
+              onChange={(event) => setRenameDraft(event.target.value)}
+              onKeyDown={(event) => event.key === "Enter" && void renameCurrent()}
+              maxLength={120}
+              placeholder="知识库新名称"
+              className="min-w-0 flex-1 rounded border border-slate-200 px-2 py-1 text-[11px] outline-none focus:border-accent-400"
+            />
+            <button
+              type="button"
+              disabled={renamingBusy}
+              onClick={() => void renameCurrent()}
+              className="rounded bg-ink-900 px-2 py-1 text-[10px] text-white disabled:opacity-40"
+            >
+              {renamingBusy ? "保存中…" : "保存"}
+            </button>
+          </div>
+        )}
 
         {confirmingDelete && current && (
           <div className="mt-2 rounded border border-red-200 bg-red-50/70 p-2">
@@ -219,6 +282,7 @@ export default function WorkspacePanel({
             setPreview(null);
             setPreviewError("");
             setConfirmingDelete(false);
+            setRenaming(false);
             onSelect(event.target.value);
           }}
           className="mt-2 w-full rounded border border-slate-200 bg-white px-2 py-1.5 text-[12px] outline-none focus:border-accent-400"

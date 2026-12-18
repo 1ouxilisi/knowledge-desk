@@ -42,6 +42,7 @@ const ACTION_LABEL: Record<string, string> = {
   "workspace.member_remove": "撤销知识库授权",
   "user.create": "新建成员",
   "user.delete": "删除成员",
+  "user.quota_set": "设置成员配额",
   "user.password_reset": "重置密码",
   "user.password_change": "修改密码",
   "backup.export": "导出备份",
@@ -60,6 +61,13 @@ const ACTION_LABEL: Record<string, string> = {
 };
 
 const TABS = ["成员", "品牌", "模型", "验收", "演示", "令牌", "反馈", "审计", "备份"] as const;
+
+function formatLastLogin(ts?: number | null): string {
+  if (!ts) return "从未登录";
+  const d = new Date(ts * 1000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, onWorkspacesChanged, onRuntimeChanged }: Props) {
   const [tab, setTab] = useState<(typeof TABS)[number]>("成员");
@@ -124,6 +132,8 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
   const [ownPassword, setOwnPassword] = useState("");
   const [quotaEditId, setQuotaEditId] = useState<string | null>(null);
   const [quotaDraft, setQuotaDraft] = useState("");
+  const [resetPwdId, setResetPwdId] = useState<string | null>(null);
+  const [resetPwdDraft, setResetPwdDraft] = useState("");
   const [note, setNote] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   const isAdmin = user.role === "admin";
@@ -383,6 +393,22 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
       return;
     }
     void saveMemberQuota(memberId, parsed);
+  }
+
+  async function resetMemberPassword(memberId: string, email: string) {
+    if (resetPwdDraft.length < 8) {
+      setNote({ kind: "err", text: "新密码至少 8 位" });
+      return;
+    }
+    try {
+      await api.resetPassword(memberId, resetPwdDraft);
+      setResetPwdId(null);
+      setResetPwdDraft("");
+      setNote({ kind: "ok", text: `已重置 ${email} 的密码，旧会话已全部失效` });
+      await load();
+    } catch (error) {
+      setNote({ kind: "err", text: (error as Error).message });
+    }
   }
 
   async function toggleWorkspaceAccess(wsId: string, userId: string, enabled: boolean) {
@@ -809,41 +835,102 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
                         const editing = quotaEditId === member.id;
                         return (
                           <li key={member.id} className="py-2">
-                            <div className="flex items-center gap-2">
-                              <span className="min-w-0 flex-1 truncate text-[12px] text-ink-700">
-                                {member.email}
-                              </span>
-                              <span className="rounded bg-slate-50 px-1.5 py-0.5 text-[10px] text-ink-400">
-                                今日 {quota?.used ?? 0}
-                                {limit > 0 ? `/${limit}` : " · 不限"}
-                                {quota?.daily_quota != null ? " · 独立" : ""}
-                              </span>
-                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-ink-500">
-                                {member.role === "admin" ? "管理员" : "成员"}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (editing) {
-                                    setQuotaEditId(null);
-                                    setQuotaDraft("");
-                                  } else {
-                                    setQuotaEditId(member.id);
-                                    setQuotaDraft(member.daily_quota == null ? "" : String(member.daily_quota));
-                                  }
-                                }}
-                                className="text-[10px] text-ink-300 hover:text-accent-600"
-                              >
-                                {editing ? "收起" : "配额"}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void removeMember(member.id)}
-                                className="text-[10px] text-ink-300 hover:text-red-500"
-                              >
-                                删除
-                              </button>
+                            <div className="flex items-start gap-2">
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-[12px] text-ink-700">{member.email}</p>
+                                <p className="mt-0.5 font-mono text-[9px] text-ink-300">
+                                  上次登录 {formatLastLogin(member.last_login_at)}
+                                </p>
+                              </div>
+                              <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                                <span className="rounded bg-slate-50 px-1.5 py-0.5 text-[10px] text-ink-400">
+                                  今日 {quota?.used ?? 0}
+                                  {limit > 0 ? `/${limit}` : " · 不限"}
+                                  {quota?.daily_quota != null ? " · 独立" : ""}
+                                </span>
+                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-ink-500">
+                                  {member.role === "admin" ? "管理员" : "成员"}
+                                </span>
+                                {member.id !== user.id && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (resetPwdId === member.id) {
+                                        setResetPwdId(null);
+                                        setResetPwdDraft("");
+                                      } else {
+                                        setResetPwdId(member.id);
+                                        setResetPwdDraft("");
+                                        setQuotaEditId(null);
+                                      }
+                                    }}
+                                    className="text-[10px] text-ink-300 hover:text-accent-600"
+                                  >
+                                    {resetPwdId === member.id ? "收起" : "重置密码"}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (editing) {
+                                      setQuotaEditId(null);
+                                      setQuotaDraft("");
+                                    } else {
+                                      setQuotaEditId(member.id);
+                                      setQuotaDraft(member.daily_quota == null ? "" : String(member.daily_quota));
+                                      setResetPwdId(null);
+                                    }
+                                  }}
+                                  className="text-[10px] text-ink-300 hover:text-accent-600"
+                                >
+                                  {editing ? "收起" : "配额"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void removeMember(member.id)}
+                                  className="text-[10px] text-ink-300 hover:text-red-500"
+                                >
+                                  删除
+                                </button>
+                              </div>
                             </div>
+                            {resetPwdId === member.id && (
+                              <div className="mt-1.5 rounded border border-slate-200 bg-slate-50 px-2 py-1.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-[10px] text-ink-500">新密码</span>
+                                  <input
+                                    type="password"
+                                    value={resetPwdDraft}
+                                    onChange={(event) => setResetPwdDraft(event.target.value)}
+                                    onKeyDown={(event) =>
+                                      event.key === "Enter" && void resetMemberPassword(member.id, member.email)
+                                    }
+                                    placeholder="至少 8 位"
+                                    className="w-40 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] outline-none focus:border-accent-400"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => void resetMemberPassword(member.id, member.email)}
+                                    className="rounded bg-ink-900 px-2 py-0.5 text-[10px] text-white"
+                                  >
+                                    确认重置
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setResetPwdId(null);
+                                      setResetPwdDraft("");
+                                    }}
+                                    className="text-[10px] text-ink-400"
+                                  >
+                                    取消
+                                  </button>
+                                </div>
+                                <p className="mt-1 text-[10px] text-ink-400">
+                                  重置后该成员所有已登录会话立即失效，需用新密码重新登录。
+                                </p>
+                              </div>
+                            )}
                             {editing && (
                               <div className="mt-1.5 rounded border border-slate-200 bg-slate-50 px-2 py-1.5">
                                 <div className="flex flex-wrap items-center gap-1.5">
