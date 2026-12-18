@@ -6,6 +6,7 @@ import {
   type ApiToken,
   type AuditEntry,
   type BackupItem,
+  type BrandSettings,
   type BackupVerifyResult,
   type FeedbackEntry,
   type Member,
@@ -43,6 +44,8 @@ const ACTION_LABEL: Record<string, string> = {
   "lexicon.update": "更新领域词典",
   "brand.update": "更新品牌",
   "brand.reset": "重置品牌",
+  "brand.logo_update": "更新品牌 Logo",
+  "brand.logo_reset": "移除品牌 Logo",
   "acceptance.report": "导出验收报告",
   "demo.seed": "创建演示知识库",
 };
@@ -86,6 +89,11 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
   const [brandDefaults, setBrandDefaults] = useState({ name: "", tagline: "" });
   const [brandMax, setBrandMax] = useState({ name: 40, tagline: 80 });
   const [brandBusy, setBrandBusy] = useState(false);
+  const [brandHasLogo, setBrandHasLogo] = useState(false);
+  const [brandLogoUrl, setBrandLogoUrl] = useState("");
+  const [brandMaxLogoKb, setBrandMaxLogoKb] = useState(512);
+  const [brandLogoBusy, setBrandLogoBusy] = useState(false);
+  const [brandLogoVersion, setBrandLogoVersion] = useState(0);
   const [acceptance, setAcceptance] = useState<AcceptanceReport | null>(null);
   const [acceptanceBusy, setAcceptanceBusy] = useState(false);
   const [demo, setDemo] = useState<DemoSeedResult | null>(null);
@@ -129,6 +137,10 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
         setBrandTagline(br.tagline);
         setBrandDefaults({ name: br.default_name, tagline: br.default_tagline });
         setBrandMax({ name: br.max_name, tagline: br.max_tagline });
+        setBrandHasLogo(br.has_logo);
+        setBrandLogoUrl(br.logo_url);
+        setBrandMaxLogoKb(br.max_logo_kb);
+        setBrandLogoVersion((v) => v + 1);
         setAcceptance(ac);
         setFeedback(f.items);
         setFeedbackTotal(f.total);
@@ -333,6 +345,55 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
     }
   }
 
+  function applyBrandResult(result: BrandSettings) {
+    setBrandName(result.name);
+    setBrandTagline(result.tagline);
+    setBrandDefaults({ name: result.default_name, tagline: result.default_tagline });
+    setBrandHasLogo(result.has_logo);
+    setBrandLogoUrl(result.logo_url);
+    setBrandMaxLogoKb(result.max_logo_kb);
+    setBrandLogoVersion((v) => v + 1);
+    onBrandUpdated?.({
+      name: result.name,
+      tagline: result.tagline,
+      has_logo: result.has_logo,
+      logo_url: result.logo_url,
+    });
+  }
+
+  async function uploadBrandLogo(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (file.size > brandMaxLogoKb * 1024) {
+      setNote({ kind: "err", text: `Logo 不能超过 ${brandMaxLogoKb} KB` });
+      return;
+    }
+    setBrandLogoBusy(true);
+    try {
+      const result = await api.uploadBrandLogo(file);
+      applyBrandResult(result);
+      setNote({ kind: "ok", text: "Logo 已更新，登录页和顶栏会显示新 Logo" });
+    } catch (error) {
+      setNote({ kind: "err", text: (error as Error).message });
+    } finally {
+      setBrandLogoBusy(false);
+    }
+  }
+
+  async function removeBrandLogo() {
+    setBrandLogoBusy(true);
+    try {
+      const result = await api.resetBrandLogo();
+      applyBrandResult(result);
+      setNote({ kind: "ok", text: "Logo 已移除" });
+    } catch (error) {
+      setNote({ kind: "err", text: (error as Error).message });
+    } finally {
+      setBrandLogoBusy(false);
+    }
+  }
+
   async function saveBrand() {
     if (!brandName.trim()) {
       setNote({ kind: "err", text: "品牌名不能为空" });
@@ -341,11 +402,8 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
     setBrandBusy(true);
     try {
       const result = await api.updateBrand(brandName.trim(), brandTagline.trim());
-      setBrandName(result.name);
-      setBrandTagline(result.tagline);
-      setBrandDefaults({ name: result.default_name, tagline: result.default_tagline });
-      onBrandUpdated?.({ name: result.name, tagline: result.tagline });
-      setNote({ kind: "ok", text: "品牌已保存，刷新页面后登录页和顶栏会显示新名称" });
+      applyBrandResult(result);
+      setNote({ kind: "ok", text: "品牌已保存，登录页和顶栏会显示新名称" });
     } catch (error) {
       setNote({ kind: "err", text: (error as Error).message });
     } finally {
@@ -357,11 +415,8 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
     setBrandBusy(true);
     try {
       const result = await api.resetBrand();
-      setBrandName(result.name);
-      setBrandTagline(result.tagline);
-      setBrandDefaults({ name: result.default_name, tagline: result.default_tagline });
-      onBrandUpdated?.({ name: result.name, tagline: result.tagline });
-      setNote({ kind: "ok", text: "已恢复部署时的默认品牌" });
+      applyBrandResult(result);
+      setNote({ kind: "ok", text: "已恢复部署时的默认品牌（含移除 Logo）" });
     } catch (error) {
       setNote({ kind: "err", text: (error as Error).message });
     } finally {
@@ -674,6 +729,44 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
                       className="mt-1 w-full rounded border border-slate-200 px-2 py-1.5 text-[12px] outline-none focus:border-accent-400"
                     />
                   </label>
+                  <div className="mt-4 rounded border border-slate-100 bg-slate-50 p-3">
+                    <div className="text-[11px] font-medium text-ink-600">品牌 Logo</div>
+                    <div className="mt-2 flex items-center gap-3">
+                      <div className="flex h-12 w-28 items-center justify-center rounded border border-slate-200 bg-white">
+                        {brandHasLogo && brandLogoUrl ? (
+                          <img
+                            src={`${brandLogoUrl}?v=${brandLogoVersion}`}
+                            alt="当前 Logo"
+                            className="max-h-10 max-w-[100px] object-contain"
+                          />
+                        ) : (
+                          <span className="text-[10px] text-ink-300">未上传</span>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          disabled={brandLogoBusy}
+                          onChange={(event) => void uploadBrandLogo(event)}
+                          className="block w-full text-[10px] text-ink-500 file:mr-2 file:rounded file:border-0 file:bg-ink-900 file:px-2 file:py-1 file:text-[10px] file:text-white disabled:opacity-40"
+                        />
+                        <p className="mt-1 text-[10px] leading-relaxed text-ink-400">
+                          支持 PNG / JPEG / WebP，不超过 {brandMaxLogoKb} KB；保存在数据库里，随备份一起走。
+                        </p>
+                      </div>
+                      {brandHasLogo && (
+                        <button
+                          type="button"
+                          disabled={brandLogoBusy}
+                          onClick={() => void removeBrandLogo()}
+                          className="rounded border border-slate-200 px-2 py-1 text-[10px] text-ink-500 hover:bg-white disabled:opacity-40"
+                        >
+                          移除
+                        </button>
+                      )}
+                    </div>
+                  </div>
                   <div className="mt-3 flex items-center gap-2">
                     <button
                       type="button"

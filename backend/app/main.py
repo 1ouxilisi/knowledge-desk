@@ -262,7 +262,7 @@ async def _guard(request, call_next):
     SQLite and applies to the four generation entry points in product mode.
     """
     path = request.url.path
-    if path.startswith("/api/") and path not in {"/api/health", "/api/brand"}:
+    if path.startswith("/api/") and path not in {"/api/health", "/api/brand", "/api/brand/logo"}:
         token = token_from_env()
         principal = _request_principal(request)
         request.state.principal = principal
@@ -514,9 +514,23 @@ def health() -> Dict[str, Any]:
 
 
 @app.get("/api/brand")
-def brand() -> Dict[str, str]:
+def brand() -> Dict[str, Any]:
     """Public white-label config, needed before the login screen."""
-    return branding.get_brand(None if EPHEMERAL else _database)
+    return branding.public_payload(None if EPHEMERAL else _database)
+
+
+@app.get("/api/brand/logo")
+def brand_logo() -> Response:
+    """Public white-label logo bytes; safe for the pre-login screen."""
+    logo = branding.get_logo(None if EPHEMERAL else _database) if not EPHEMERAL else None
+    if logo is None:
+        raise HTTPException(404, "未配置 Logo")
+    mime, data = logo
+    return Response(
+        content=data,
+        media_type=mime,
+        headers={"Cache-Control": "no-cache"},
+    )
 
 
 @app.get("/api/metrics")

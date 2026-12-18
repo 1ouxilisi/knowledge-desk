@@ -56,10 +56,13 @@ export type Member = { id: string; email: string; role: string; created_at: numb
 export type WorkspaceMember = { user_id: string; email: string; created_at: number };
 
 export type BrandSettings = Brand & {
+  has_logo: boolean;
+  logo_url: string;
   default_name: string;
   default_tagline: string;
   max_name: number;
   max_tagline: number;
+  max_logo_kb: number;
 };
 
 
@@ -201,6 +204,13 @@ export const api = {
     }),
   resetBrand: () =>
     request<BrandSettings>("/api/admin/brand", { method: "DELETE" }),
+  uploadBrandLogo: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<BrandSettings>("/api/admin/brand/logo", { method: "POST", body: form });
+  },
+  resetBrandLogo: () =>
+    request<BrandSettings>("/api/admin/brand/logo", { method: "DELETE" }),
   acceptance: () => request<AcceptanceReport>("/api/admin/acceptance"),
   demoWorkspace: () =>
     request<DemoSeedResult>("/api/admin/demo-workspace", { method: "POST" }),

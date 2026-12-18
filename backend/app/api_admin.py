@@ -259,6 +259,32 @@ def reset_brand_settings(user: auth_mod.User = Depends(require_admin)) -> Dict[s
     return branding_mod.payload(st.db)
 
 
+@router.post("/brand/logo")
+async def upload_brand_logo(
+    file: UploadFile = File(...),
+    user: auth_mod.User = Depends(require_admin),
+) -> Dict[str, Any]:
+    st = state()
+    raw = await file.read(branding_mod.MAX_LOGO_BYTES + 1)
+    if len(raw) > branding_mod.MAX_LOGO_BYTES:
+        raise HTTPException(413, f"Logo 不能超过 {branding_mod.MAX_LOGO_BYTES // 1024} KB")
+    try:
+        branding_mod.set_logo(st.db, raw)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    mime = branding_mod.detect_logo_mime(raw) or ""
+    st.db.audit(user.id, "brand.logo_update", file.filename or "logo", f"{mime}, {len(raw)} bytes")
+    return branding_mod.payload(st.db)
+
+
+@router.delete("/brand/logo")
+def reset_brand_logo(user: auth_mod.User = Depends(require_admin)) -> Dict[str, Any]:
+    st = state()
+    branding_mod.clear_logo(st.db)
+    st.db.audit(user.id, "brand.logo_reset", "", "")
+    return branding_mod.payload(st.db)
+
+
 @router.get("/acceptance")
 def acceptance_report(user: auth_mod.User = Depends(require_admin)) -> Dict[str, Any]:
     return acceptance_mod.build_report(state().db)

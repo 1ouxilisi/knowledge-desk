@@ -170,7 +170,10 @@ def build_report(db: Database) -> Dict[str, Any]:
     warnings = sum(1 for item in checks if item["status"] == "warn")
     failures = sum(1 for item in checks if item["status"] == "fail")
     overall = "fail" if failures else ("pass_with_warnings" if warnings else "pass")
-    brand = branding.get_brand(db)
+    brand = {
+        **branding.get_brand(db),
+        "has_logo": branding.get_logo(db) is not None,
+    }
     generated_at = time.time()
 
     return {
@@ -217,6 +220,7 @@ def render_markdown(report: Dict[str, Any]) -> str:
         "",
         f"- 生成时间：{report.get('generated_at_text', '')}",
         f"- 品牌：{brand.get('name', '')} — {brand.get('tagline', '')}",
+        f"- 白标 Logo：{'已配置' if brand.get('has_logo') else '未配置'}",
         f"- 结论：**{overall_label}**",
         "",
         "## 一、环境与数据",

@@ -12,7 +12,10 @@ def test_health_and_status() -> None:
     assert client.get("/api/brand").json() == {
         "name": "Knowledge Desk",
         "tagline": "企业知识库 · 登录后使用",
+        "has_logo": False,
+        "logo_url": "",
     }
+    assert client.get("/api/brand/logo").status_code == 404
 
     status = client.get("/api/status").json()
     assert status["documents"] >= 1

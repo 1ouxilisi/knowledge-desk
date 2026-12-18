@@ -34,6 +34,13 @@ export default function Login({ brand, onSignedIn, notice }: Props) {
         onSubmit={submit}
         className="w-full max-w-sm rounded-lg border border-slate-200 bg-white p-6 shadow-sm"
       >
+        {brand.has_logo && brand.logo_url && (
+          <img
+            src={brand.logo_url}
+            alt={`${brand.name} Logo`}
+            className="mb-3 h-10 max-w-[180px] object-contain"
+          />
+        )}
         <h1 className="text-[15px] font-semibold text-ink-900">{brand.name}</h1>
         <p className="mt-1 text-[12px] text-ink-400">{brand.tagline}</p>
 

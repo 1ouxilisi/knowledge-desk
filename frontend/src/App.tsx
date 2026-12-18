@@ -682,6 +682,13 @@ export default function App() {
         >
           知识库
         </button>
+        {brand.has_logo && brand.logo_url && (
+          <img
+            src={brand.logo_url}
+            alt=""
+            className="h-5 w-5 shrink-0 object-contain"
+          />
+        )}
         <span className="text-[12px] font-semibold text-ink-900">{brand.name}</span>
         <span className="rounded bg-accent-50 px-1.5 py-0.5 font-mono text-[10px] text-accent-600">
           {mode === "agent"

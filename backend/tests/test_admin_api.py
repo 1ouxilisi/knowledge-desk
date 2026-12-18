@@ -614,6 +614,79 @@ def test_admin_brand_settings_persist_and_reset(client) -> None:
     assert client.put("/api/admin/brand", json={"name": "x"}).status_code == 403
 
 
+def test_admin_brand_logo_upload_serve_reset_and_validation(client) -> None:
+    import base64
+
+    from app import branding
+
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
+        "+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    login(client)
+    uploaded = client.post(
+        "/api/admin/brand/logo",
+        files={"file": ("partner-logo.png", png, "image/png")},
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    body = uploaded.json()
+    assert body["has_logo"] is True
+    assert body["logo_url"] == "/api/brand/logo"
+    assert body["max_logo_kb"] == 512
+    assert branding.get_logo(client.db) == ("image/png", png)
+    public = branding.public_payload(client.db)
+    assert public["has_logo"] is True
+    assert public["logo_url"] == "/api/brand/logo"
+
+    # Brand name/tagline save must not wipe the logo.
+    saved = client.put(
+        "/api/admin/brand",
+        json={"name": "云岭知识台", "tagline": "伙伴方案"},
+    )
+    assert saved.json()["has_logo"] is True
+
+    # SVG (XSS vector) and plain text are rejected.
+    bad_svg = client.post(
+        "/api/admin/brand/logo",
+        files={"file": ("x.svg", b"<svg onload=alert(1)>", "image/svg+xml")},
+    )
+    assert bad_svg.status_code == 400
+    bad_text = client.post(
+        "/api/admin/brand/logo",
+        files={"file": ("x.png", b"not an image", "image/png")},
+    )
+    assert bad_text.status_code == 400
+    too_big = client.post(
+        "/api/admin/brand/logo",
+        files={"file": ("big.png", png[:8] + b"0" * (512 * 1024), "image/png")},
+    )
+    assert too_big.status_code == 413
+    assert branding.get_logo(client.db) == ("image/png", png)
+
+    removed = client.delete("/api/admin/brand/logo")
+    assert removed.status_code == 200
+    assert removed.json()["has_logo"] is False
+    assert branding.get_logo(client.db) is None
+
+    # Reset brand clears both text and logo.
+    assert client.post(
+        "/api/admin/brand/logo",
+        files={"file": ("partner-logo.png", png, "image/png")},
+    ).status_code == 200
+    reset = client.delete("/api/admin/brand")
+    assert reset.status_code == 200
+    assert reset.json()["has_logo"] is False
+    assert branding.get_logo(client.db) is None
+
+    client.cookies.clear()
+    login(client, "staff@example.com", "member-pass-1")
+    assert client.post(
+        "/api/admin/brand/logo",
+        files={"file": ("partner-logo.png", png, "image/png")},
+    ).status_code == 403
+    assert client.delete("/api/admin/brand/logo").status_code == 403
+
+
 def test_acceptance_report_checks_and_download(client) -> None:
     login(client)
     ws_id = client.post("/api/admin/workspaces", json={"name": "验收库"}).json()["id"]

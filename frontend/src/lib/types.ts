@@ -10,6 +10,8 @@ export type Stage = "retrieve" | "rerank" | "generate";
 export type Brand = {
   name: string;
   tagline: string;
+  has_logo?: boolean;
+  logo_url?: string;
 };
 
 export type Status = {
