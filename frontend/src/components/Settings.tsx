@@ -14,6 +14,7 @@ import {
   type Member,
   type QuotaItem,
   type QuotaSnapshot,
+  type RetrievalCheckResult,
   type SessionUser,
   type Workspace,
 } from "../lib/api";
@@ -52,6 +53,7 @@ const ACTION_LABEL: Record<string, string> = {
   "llm.update": "更新模型配置",
   "llm.reset": "恢复默认模型配置",
   "llm.test": "测试模型连接",
+  "retrieval.check": "运行检索自测",
   "acceptance.report": "导出验收报告",
   "demo.seed": "创建演示知识库",
 };
@@ -111,6 +113,10 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
   const [llmBusy, setLlmBusy] = useState(false);
   const [llmTestBusy, setLlmTestBusy] = useState(false);
   const [llmTest, setLlmTest] = useState<LlmTestResult | null>(null);
+  const [checkWsId, setCheckWsId] = useState("");
+  const [checkCases, setCheckCases] = useState("");
+  const [checkResult, setCheckResult] = useState<RetrievalCheckResult | null>(null);
+  const [checkBusy, setCheckBusy] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState("member");
@@ -143,6 +149,7 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
         setAuditActions(a.actions);
         setAuditOffset(0);
         setWorkspaces(w.items);
+        setCheckWsId((current) => current || w.items[0]?.id || "");
         setQuotaItems(Object.fromEntries(q.items.map((item) => [item.user_id, item])));
         setQuotaLimit(q.limit);
         setLexiconText(lx.terms.join(", "));
@@ -508,6 +515,41 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
     } finally {
       setLlmBusy(false);
     }
+  }
+
+  async function runRetrievalCheck() {
+    if (!checkWsId) {
+      setNote({ kind: "err", text: "请先选择要自测的知识库" });
+      return;
+    }
+    if (!checkCases.trim()) {
+      setNote({ kind: "err", text: "请填写至少一条「问题 | 期望关键词」" });
+      return;
+    }
+    setCheckBusy(true);
+    try {
+      const result = await api.retrievalCheck(checkWsId, checkCases);
+      setCheckResult(result);
+      setNote({
+        kind: result.failed === 0 ? "ok" : "err",
+        text: `检索自测完成：${result.passed}/${result.total} 命中（${result.elapsed_ms} ms）`,
+      });
+    } catch (error) {
+      setCheckResult(null);
+      setNote({ kind: "err", text: (error as Error).message });
+    } finally {
+      setCheckBusy(false);
+    }
+  }
+
+  function fillDemoCheckCases() {
+    setCheckCases(
+      [
+        "员工入职满一年有几天年假？ | 5 天",
+        "经理出差去上海住宿标准是多少？ | 450 元",
+        "公司电脑密码最少几位？ | 12 位",
+      ].join("\n")
+    );
   }
 
   async function refreshAcceptance() {
@@ -1423,6 +1465,92 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated, o
                     品牌：{acceptance.brand.name} · 数据库 v{acceptance.system.schema_version} · 模型：
                     {acceptance.system.model}
                   </p>
+                  <section className="border-t border-slate-100 pt-4">
+                    <h3 className="text-[11px] font-medium text-ink-600">检索命中自测</h3>
+                    <p className="mt-1 text-[10px] leading-relaxed text-ink-400">
+                      从选定知识库检索每条问题的前 6 段，检查是否包含「期望关键词」；只测检索，不调用大模型，不产生配额消耗。
+                      每行一条，最多 30 条。
+                    </p>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <select
+                        value={checkWsId}
+                        onChange={(event) => {
+                          setCheckWsId(event.target.value);
+                          setCheckResult(null);
+                        }}
+                        className="rounded border border-slate-200 px-2 py-1.5 text-[11px] text-ink-600 outline-none focus:border-accent-400"
+                      >
+                        {workspaces.map((ws) => (
+                          <option key={ws.id} value={ws.id}>
+                            {ws.name}（{ws.documents} 篇）
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={fillDemoCheckCases}
+                        className="rounded border border-slate-200 px-2 py-1 text-[10px] text-ink-500 hover:bg-slate-50"
+                      >
+                        填入演示问题
+                      </button>
+                    </div>
+                    <textarea
+                      value={checkCases}
+                      onChange={(event) => setCheckCases(event.target.value)}
+                      rows={4}
+                      placeholder={"员工入职满一年有几天年假？ | 5 天\n经理出差去上海住宿标准是多少？ | 450 元"}
+                      className="mt-2 w-full rounded border border-slate-200 px-2 py-1.5 font-mono text-[11px] leading-relaxed outline-none focus:border-accent-400"
+                    />
+                    <div className="mt-2 flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={checkBusy || workspaces.length === 0}
+                        onClick={() => void runRetrievalCheck()}
+                        className="rounded bg-ink-900 px-3 py-1.5 text-[11px] text-white disabled:opacity-40"
+                      >
+                        {checkBusy ? "检索中…" : "运行检索自测"}
+                      </button>
+                      {checkResult && (
+                        <span
+                          className={[
+                            "text-[11px] font-medium",
+                            checkResult.failed === 0 ? "text-emerald-700" : "text-amber-700",
+                          ].join(" ")}
+                        >
+                          {checkResult.workspace_name}：{checkResult.passed}/{checkResult.total} 命中 ·{" "}
+                          {checkResult.elapsed_ms} ms
+                        </span>
+                      )}
+                    </div>
+                    {checkResult && (
+                      <ul className="mt-2 space-y-2">
+                        {checkResult.items.map((item, index) => (
+                          <li
+                            key={`${index}-${item.question}`}
+                            className="rounded border border-slate-100 bg-slate-50 px-2 py-1.5 text-[10px]"
+                          >
+                            <div className="flex gap-2">
+                              <span
+                                className={[
+                                  "shrink-0 font-medium",
+                                  item.passed ? "text-emerald-700" : "text-amber-700",
+                                ].join(" ")}
+                              >
+                                {item.passed ? `命中 · 第 ${item.rank} 名` : "未命中"}
+                              </span>
+                              <span className="min-w-0 flex-1 text-ink-600">{item.question}</span>
+                              <span className="shrink-0 text-ink-300">{item.elapsed_ms} ms</span>
+                            </div>
+                            <div className="mt-1 break-words text-ink-400">
+                              期望「{item.expected}」· 首条：{item.top_title || "无"}
+                              {item.top_preview ? ` — ${item.top_preview}` : ""}
+                              {item.error ? ` · 错误：${item.error}` : ""}
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
                 </>
               ) : (
                 <p className="text-[11px] text-ink-400">正在生成验收自检…</p>

@@ -27,6 +27,7 @@ from . import lexicon as lexicon_mod
 from . import llm_config
 from . import branding as branding_mod
 from . import quota as quota_mod
+from . import retrieval_check as retrieval_check_mod
 from . import feedback as feedback_mod
 from .audit_report import render_audit_csv
 from .config import settings
@@ -361,6 +362,37 @@ def reset_brand_logo(user: auth_mod.User = Depends(require_admin)) -> Dict[str, 
     branding_mod.clear_logo(st.db)
     st.db.audit(user.id, "brand.logo_reset", "", "")
     return branding_mod.payload(st.db)
+
+
+class RetrievalCheckRequest(BaseModel):
+    workspace_id: str = Field(min_length=1, max_length=64)
+    cases: str = Field(min_length=1, max_length=20000)
+
+
+@router.post("/retrieval-check")
+def run_retrieval_check(
+    req: RetrievalCheckRequest,
+    user: auth_mod.User = Depends(require_admin),
+) -> Dict[str, Any]:
+    """Retrieval-only smoke test: expected keywords in top-k chunks."""
+    st = state()
+    ws = get_workspace(st.db, req.workspace_id)
+    if ws is None:
+        raise HTTPException(404, "知识库不存在")
+    store = st.registry.get(ws.id)
+    if not store.list_documents():
+        raise HTTPException(400, "知识库还没有文档，先上传文档再自测")
+    try:
+        result = retrieval_check_mod.run(store, req.cases)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    st.db.audit(
+        user.id,
+        "retrieval.check",
+        ws.id,
+        f"{result['passed']}/{result['total']} passed",
+    )
+    return {"workspace_id": ws.id, "workspace_name": ws.name, **result}
 
 
 @router.get("/acceptance")

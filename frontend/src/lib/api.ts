@@ -155,6 +155,27 @@ export type BackupVerifyResult = {
   name?: string;
 };
 
+export type RetrievalCheckItem = {
+  question: string;
+  expected: string;
+  passed: boolean;
+  rank: number | null;
+  top_title: string;
+  top_preview: string;
+  elapsed_ms: number;
+  error: string;
+};
+
+export type RetrievalCheckResult = {
+  workspace_id: string;
+  workspace_name: string;
+  total: number;
+  passed: number;
+  failed: number;
+  elapsed_ms: number;
+  items: RetrievalCheckItem[];
+};
+
 export type DemoSeedResult = {
   workspace_id: string;
   workspace_name: string;
@@ -253,6 +274,11 @@ export const api = {
   acceptance: () => request<AcceptanceReport>("/api/admin/acceptance"),
   demoWorkspace: () =>
     request<DemoSeedResult>("/api/admin/demo-workspace", { method: "POST" }),
+  retrievalCheck: (workspace_id: string, cases: string) =>
+    request<RetrievalCheckResult>("/api/admin/retrieval-check", {
+      method: "POST",
+      body: JSON.stringify({ workspace_id, cases }),
+    }),
   me: () => request<SessionUser>("/api/admin/me"),
   login: (email: string, password: string) =>
     request<SessionUser & { token: string }>("/api/admin/login", {

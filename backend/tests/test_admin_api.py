@@ -939,3 +939,60 @@ def test_admin_llm_connection_probe_uses_draft_and_saved_key(client, monkeypatch
         assert client.post("/api/admin/llm/test", json={}).status_code == 403
     finally:
         llm_config.reset(client.db)
+
+
+def test_admin_retrieval_check_scores_cases_and_validates(client) -> None:
+    login(client)
+    demo = client.post("/api/admin/demo-workspace").json()
+    ws_id = demo["workspace_id"]
+    cases = "\n".join(
+        [
+            "员工入职满一年有几天年假？ | 5 天",
+            "经理出差去上海住宿标准是多少？ | 450 元",
+            "公司电脑密码最少几位？ | 12 位",
+            "完全不存在的问题 | 不存在的关键词",
+        ]
+    )
+    response = client.post(
+        "/api/admin/retrieval-check",
+        json={"workspace_id": ws_id, "cases": cases},
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["workspace_name"] == "演示知识库"
+    assert data["total"] == 4
+    assert data["passed"] == 3
+    assert data["failed"] == 1
+    assert data["elapsed_ms"] >= 0
+    items = data["items"]
+    assert [item["passed"] for item in items] == [True, True, True, False]
+    assert all(item["rank"] and 1 <= item["rank"] <= 6 for item in items[:3])
+    assert items[0]["top_title"] == "员工手册（演示版）"
+    assert "年假" in items[0]["top_preview"]
+    assert items[3]["rank"] is None and items[3]["top_preview"]
+
+    # Bad input is rejected before scoring.
+    bad = client.post(
+        "/api/admin/retrieval-check",
+        json={"workspace_id": ws_id, "cases": "这一行没有分隔符"},
+    )
+    assert bad.status_code == 400
+    assert "第 1 行" in bad.json()["detail"]
+
+    empty_ws = client.post("/api/admin/workspaces", json={"name": "空库"}).json()["id"]
+    no_docs = client.post(
+        "/api/admin/retrieval-check",
+        json={"workspace_id": empty_ws, "cases": "问题 | 关键词"},
+    )
+    assert no_docs.status_code == 400
+    assert client.post(
+        "/api/admin/retrieval-check",
+        json={"workspace_id": "missing", "cases": "问题 | 关键词"},
+    ).status_code == 404
+
+    client.cookies.clear()
+    login(client, "staff@example.com", "member-pass-1")
+    assert client.post(
+        "/api/admin/retrieval-check",
+        json={"workspace_id": ws_id, "cases": "问题 | 关键词"},
+    ).status_code == 403
