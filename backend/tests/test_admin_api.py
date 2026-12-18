@@ -1071,3 +1071,46 @@ def test_admin_handover_zip_contains_reports_and_audit(client) -> None:
     client.cookies.clear()
     login(client, "staff@example.com", "member-pass-1")
     assert client.get("/api/admin/handover").status_code == 403
+
+
+def test_document_chunks_preview_respects_workspace_access(client) -> None:
+    login(client)
+    demo = client.post("/api/admin/demo-workspace").json()
+    ws_id = demo["workspace_id"]
+    doc = next(d for d in demo["documents"] if d["title"] == "员工手册（演示版）")
+    doc_id = doc["id"]
+    detail = client.get(f"/api/admin/workspaces/{ws_id}/documents/{doc_id}/chunks")
+    assert detail.status_code == 200, detail.text
+    data = detail.json()
+    assert data["document"]["id"] == doc_id
+    assert data["document"]["title"] == "员工手册（演示版）"
+    assert data["document"]["chunk_count"] >= 1
+    assert data["items"] and data["items"][0]["index"] == 0
+    assert "年假" in "".join(item["text"] for item in data["items"])
+    assert data["truncated"] is False
+
+    assert client.get(
+        f"/api/admin/workspaces/{ws_id}/documents/missing/chunks"
+    ).status_code == 404
+
+    # A granted member can preview; an ungranted member is rejected.
+    user_id = client.post(
+        "/api/admin/users",
+        json={"email": "reader@example.com", "password": "reader-pass-1", "role": "member"},
+    ).json()["id"]
+    client.cookies.clear()
+    login(client, "reader@example.com", "reader-pass-1")
+    assert client.get(
+        f"/api/admin/workspaces/{ws_id}/documents/{doc_id}/chunks"
+    ).status_code == 403
+
+    client.cookies.clear()
+    login(client)
+    assert client.post(
+        f"/api/admin/workspaces/{ws_id}/members", json={"user_id": user_id}
+    ).status_code == 200
+    client.cookies.clear()
+    login(client, "reader@example.com", "reader-pass-1")
+    allowed = client.get(f"/api/admin/workspaces/{ws_id}/documents/{doc_id}/chunks")
+    assert allowed.status_code == 200
+    assert allowed.json()["items"][0]["text"]

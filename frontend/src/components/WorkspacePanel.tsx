@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { api, type Workspace } from "../lib/api";
+import { api, type DocumentChunks, type Workspace } from "../lib/api";
 import type { Doc } from "../lib/types";
 
 type Props = {
@@ -27,6 +27,24 @@ export default function WorkspacePanel({
   const [note, setNote] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
+  const [preview, setPreview] = useState<DocumentChunks | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [previewError, setPreviewError] = useState("");
+
+  async function openPreview(doc: Doc) {
+    if (!currentId) return;
+    setPreviewBusy(true);
+    setPreviewError("");
+    setPreview(null);
+    try {
+      const data = await api.documentChunks(currentId, doc.id);
+      setPreview(data);
+    } catch (error) {
+      setPreviewError((error as Error).message);
+    } finally {
+      setPreviewBusy(false);
+    }
+  }
 
   const current = workspaces.find((ws) => ws.id === currentId) ?? null;
 
@@ -75,6 +93,7 @@ export default function WorkspacePanel({
     if (!window.confirm("删除这份文档？其分块和向量会一并移除。")) return;
     try {
       await api.deleteDocument(id);
+      if (preview?.document.id === id) setPreview(null);
       await onRefresh();
     } catch (error) {
       setNote({ kind: "err", text: (error as Error).message });
@@ -132,7 +151,11 @@ export default function WorkspacePanel({
 
         <select
           value={currentId ?? ""}
-          onChange={(event) => onSelect(event.target.value)}
+          onChange={(event) => {
+            setPreview(null);
+            setPreviewError("");
+            onSelect(event.target.value);
+          }}
           className="mt-2 w-full rounded border border-slate-200 bg-white px-2 py-1.5 text-[12px] outline-none focus:border-accent-400"
         >
           {workspaces.map((ws) => (
@@ -203,11 +226,25 @@ export default function WorkspacePanel({
               className="group flex items-start gap-2 rounded border border-transparent px-2 py-1.5 hover:border-slate-200 hover:bg-slate-50"
             >
               <div className="min-w-0 flex-1">
-                <p className="truncate text-[11px] font-medium text-ink-700">{doc.title}</p>
+                <button
+                  type="button"
+                  onClick={() => void openPreview(doc)}
+                  title="点击查看分块"
+                  className="block max-w-full truncate text-left text-[11px] font-medium text-ink-700 hover:text-accent-600"
+                >
+                  {doc.title}
+                </button>
                 <p className="mt-0.5 font-mono text-[9px] text-ink-300">
                   {doc.chunks} 段 · {doc.chars} 字
                 </p>
               </div>
+              <button
+                type="button"
+                onClick={() => void openPreview(doc)}
+                className="text-[10px] text-ink-300 hover:text-accent-600"
+              >
+                分段
+              </button>
               <button
                 type="button"
                 onClick={() => void remove(doc.id)}
@@ -219,6 +256,70 @@ export default function WorkspacePanel({
           ))}
         </ul>
       </div>
+
+      {(preview || previewBusy || previewError) && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink-900/40 p-4"
+          onClick={() => {
+            if (!previewBusy) {
+              setPreview(null);
+              setPreviewError("");
+            }
+          }}
+        >
+          <div
+            className="flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-white shadow-xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-3">
+              <div className="min-w-0">
+                <h3 className="truncate text-[13px] font-semibold text-ink-800">
+                  {preview?.document.title ?? "读取分段中…"}
+                </h3>
+                {preview && (
+                  <p className="mt-0.5 font-mono text-[10px] text-ink-400">
+                    {preview.document.chunk_count} 段 · {preview.document.chars} 字
+                    {preview.truncated ? " · 仅显示前 200 段" : ""}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPreview(null);
+                  setPreviewError("");
+                }}
+                className="rounded border border-slate-200 px-2 py-0.5 text-[11px] text-ink-500 hover:bg-slate-50"
+              >
+                关闭
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+              {previewBusy && <p className="text-[12px] text-ink-400">读取分段中…</p>}
+              {previewError && (
+                <p className="text-[12px] text-red-600">读取失败：{previewError}</p>
+              )}
+              {preview && preview.items.length === 0 && (
+                <p className="text-[12px] text-ink-400">这份文档没有可显示的分段。</p>
+              )}
+              {preview && (
+                <ol className="space-y-3">
+                  {preview.items.map((item) => (
+                    <li key={item.index} className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+                      <p className="mb-1 font-mono text-[10px] text-ink-400">
+                        第 {item.index + 1} 段 · {item.chars} 字
+                      </p>
+                      <p className="whitespace-pre-wrap break-words text-[12px] leading-relaxed text-ink-700">
+                        {item.text}
+                      </p>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

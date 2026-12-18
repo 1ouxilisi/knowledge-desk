@@ -826,6 +826,40 @@ async def upload_docs_batch(
     return {"items": items, "succeeded": succeeded, "failed": failed, "total": len(items)}
 
 
+@router.get("/workspaces/{ws_id}/documents/{doc_id}/chunks")
+def get_document_chunks(
+    ws_id: str, doc_id: str, user: auth_mod.User = Depends(current_user)
+) -> Dict[str, Any]:
+    """Preview how a document was split into retrieval chunks.
+
+    Access follows workspace membership: admins and granted members can inspect
+    chunks of documents in their own workspace only.
+    """
+    st = state()
+    _require_workspace_access(user, ws_id)
+    store = st.registry.get(ws_id)
+    doc = next((d for d in store.list_documents() if d.id == doc_id), None)
+    if doc is None:
+        raise HTTPException(404, "文档不存在")
+    chunks = doc.chunks or []
+    items = [
+        {"index": chunk.index, "chars": len(chunk.text), "text": chunk.text}
+        for chunk in chunks[:200]
+    ]
+    return {
+        "document": {
+            "id": doc.id,
+            "title": doc.title,
+            "source": doc.source,
+            "chars": doc.chars,
+            "chunk_count": doc.chunk_count,
+            "created_at": doc.created_at,
+        },
+        "items": items,
+        "truncated": len(chunks) > len(items),
+    }
+
+
 @router.delete("/documents/{doc_id}")
 def delete_doc(
     doc_id: str, user: auth_mod.User = Depends(require_admin)

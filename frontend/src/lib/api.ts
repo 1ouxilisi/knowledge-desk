@@ -179,6 +179,19 @@ export type RetrievalCheckResult = {
   items: RetrievalCheckItem[];
 };
 
+export type DocumentChunks = {
+  document: {
+    id: string;
+    title: string;
+    source: string;
+    chars: number;
+    chunk_count: number;
+    created_at: string;
+  };
+  items: { index: number; chars: number; text: string }[];
+  truncated: boolean;
+};
+
 export type DemoSeedResult = {
   workspace_id: string;
   workspace_name: string;
@@ -349,6 +362,8 @@ export const api = {
       body: form,
     });
   },
+  documentChunks: (wsId: string, docId: string) =>
+    request<DocumentChunks>(`/api/admin/workspaces/${wsId}/documents/${docId}/chunks`),
   deleteDocument: (docId: string) =>
     request<{ deleted: string }>(`/api/admin/documents/${docId}`, { method: "DELETE" }),
 
