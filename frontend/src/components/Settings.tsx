@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   api,
+  type AcceptanceReport,
   type ApiToken,
   type AuditEntry,
   type BackupItem,
@@ -40,9 +41,10 @@ const ACTION_LABEL: Record<string, string> = {
   "lexicon.update": "更新领域词典",
   "brand.update": "更新品牌",
   "brand.reset": "重置品牌",
+  "acceptance.report": "导出验收报告",
 };
 
-const TABS = ["成员", "品牌", "令牌", "反馈", "审计", "备份"] as const;
+const TABS = ["成员", "品牌", "验收", "令牌", "反馈", "审计", "备份"] as const;
 
 export default function Settings({ user, onClose, onSignedOut, onBrandUpdated }: Props) {
   const [tab, setTab] = useState<(typeof TABS)[number]>("成员");
@@ -81,6 +83,8 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated }:
   const [brandDefaults, setBrandDefaults] = useState({ name: "", tagline: "" });
   const [brandMax, setBrandMax] = useState({ name: 40, tagline: 80 });
   const [brandBusy, setBrandBusy] = useState(false);
+  const [acceptance, setAcceptance] = useState<AcceptanceReport | null>(null);
+  const [acceptanceBusy, setAcceptanceBusy] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState("member");
@@ -94,7 +98,7 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated }:
       const me = await api.me();
       setMyQuota(me.quota ?? null);
       if (isAdmin) {
-        const [m, a, w, q, lx, f, tk, bk, br] = await Promise.all([
+        const [m, a, w, q, lx, f, tk, bk, br, ac] = await Promise.all([
           api.members(),
           api.audit(150),
           api.workspaces(),
@@ -104,6 +108,7 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated }:
           api.tokens(),
           api.backups(),
           api.brandSettings(),
+          api.acceptance(),
         ]);
         setMembers(m.items);
         setAudit(a.items);
@@ -119,6 +124,7 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated }:
         setBrandTagline(br.tagline);
         setBrandDefaults({ name: br.default_name, tagline: br.default_tagline });
         setBrandMax({ name: br.max_name, tagline: br.max_tagline });
+        setAcceptance(ac);
         setFeedback(f.items);
         setFeedbackTotal(f.total);
         setFeedbackCounts(f.counts);
@@ -355,6 +361,17 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated }:
       setNote({ kind: "err", text: (error as Error).message });
     } finally {
       setBrandBusy(false);
+    }
+  }
+
+  async function refreshAcceptance() {
+    setAcceptanceBusy(true);
+    try {
+      setAcceptance(await api.acceptance());
+    } catch (error) {
+      setNote({ kind: "err", text: (error as Error).message });
+    } finally {
+      setAcceptanceBusy(false);
     }
   }
 
@@ -978,6 +995,120 @@ export default function Settings({ user, onClose, onSignedOut, onBrandUpdated }:
                     {audit.length === 0 && <p className="text-[11px] text-ink-300">暂无记录。</p>}
                   </ul>
                 </>
+              )}
+            </div>
+          )}
+
+          {tab === "验收" && (
+            <div className="space-y-4">
+              {!isAdmin ? (
+                <p className="text-[11px] text-ink-400">仅管理员可运行验收自检。</p>
+              ) : acceptance ? (
+                <>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={[
+                        "rounded px-2 py-1 text-[11px] font-medium",
+                        acceptance.overall === "fail"
+                          ? "bg-red-50 text-red-600"
+                          : acceptance.overall === "pass_with_warnings"
+                          ? "bg-amber-50 text-amber-700"
+                          : "bg-emerald-50 text-emerald-700",
+                      ].join(" ")}
+                    >
+                      验收结论：
+                      {acceptance.overall === "fail"
+                        ? "未通过"
+                        : acceptance.overall === "pass_with_warnings"
+                        ? "通过（有警告）"
+                        : "通过"}
+                    </span>
+                    <span className="text-[10px] text-ink-300">
+                      生成于 {acceptance.generated_at_text}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={acceptanceBusy}
+                      onClick={() => void refreshAcceptance()}
+                      className="ml-auto rounded border border-slate-200 px-2 py-1 text-[10px] text-ink-500 hover:bg-slate-50 disabled:opacity-40"
+                    >
+                      {acceptanceBusy ? "自检中…" : "刷新自检"}
+                    </button>
+                    <a
+                      href="/api/admin/acceptance/report"
+                      className="rounded bg-ink-900 px-3 py-1.5 text-[11px] text-white"
+                    >
+                      下载验收报告
+                    </a>
+                  </div>
+                  <p className="text-[10px] leading-relaxed text-ink-400">
+                    报告只读取本机状态，不包含 API Key、密码或文档正文；下载会写入审计日志。
+                    建议交付前刷新一次自检并下载 Markdown 报告，随验收单一起归档。
+                  </p>
+                  <div className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
+                    <div className="rounded border border-slate-100 bg-slate-50 px-2 py-1.5">
+                      <div className="text-[10px] text-ink-400">知识库</div>
+                      <div className="font-medium text-ink-800">{acceptance.counts.workspaces}</div>
+                    </div>
+                    <div className="rounded border border-slate-100 bg-slate-50 px-2 py-1.5">
+                      <div className="text-[10px] text-ink-400">文档 / 片段</div>
+                      <div className="font-medium text-ink-800">
+                        {acceptance.counts.documents} / {acceptance.counts.chunks}
+                      </div>
+                    </div>
+                    <div className="rounded border border-slate-100 bg-slate-50 px-2 py-1.5">
+                      <div className="text-[10px] text-ink-400">用户</div>
+                      <div className="font-medium text-ink-800">{acceptance.counts.users}</div>
+                    </div>
+                    <div className="rounded border border-slate-100 bg-slate-50 px-2 py-1.5">
+                      <div className="text-[10px] text-ink-400">服务器备份</div>
+                      <div className="font-medium text-ink-800">{acceptance.backup.count}</div>
+                    </div>
+                  </div>
+                  <section>
+                    <h3 className="text-[11px] font-medium text-ink-600">检查项</h3>
+                    <ul className="mt-2 space-y-2">
+                      {acceptance.checks.map((item) => (
+                        <li key={item.key} className="flex gap-2 text-[11px]">
+                          <span
+                            className={[
+                              "mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full",
+                              item.status === "fail"
+                                ? "bg-red-500"
+                                : item.status === "warn"
+                                ? "bg-amber-500"
+                                : "bg-emerald-500",
+                            ].join(" ")}
+                          />
+                          <div className="min-w-0">
+                            <span className="font-medium text-ink-700">{item.label}</span>
+                            <span
+                              className={[
+                                "ml-1 text-[10px]",
+                                item.status === "fail"
+                                  ? "text-red-600"
+                                  : item.status === "warn"
+                                  ? "text-amber-700"
+                                  : "text-emerald-700",
+                              ].join(" ")}
+                            >
+                              {item.status === "fail" ? "未通过" : item.status === "warn" ? "警告" : "通过"}
+                            </span>
+                            <p className="mt-0.5 break-words text-[10px] leading-relaxed text-ink-400">
+                              {item.detail}
+                            </p>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                  <p className="text-[10px] leading-relaxed text-ink-300">
+                    品牌：{acceptance.brand.name} · 数据库 v{acceptance.system.schema_version} · 模型：
+                    {acceptance.system.model}
+                  </p>
+                </>
+              ) : (
+                <p className="text-[11px] text-ink-400">正在生成验收自检…</p>
               )}
             </div>
           )}

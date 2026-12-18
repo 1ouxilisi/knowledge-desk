@@ -19,6 +19,7 @@ from fastapi.responses import StreamingResponse, FileResponse
 from pydantic import BaseModel, Field
 
 from . import api_tokens as api_tokens_mod
+from . import acceptance as acceptance_mod
 from . import backup_store
 from . import auth as auth_mod
 from . import lexicon as lexicon_mod
@@ -255,6 +256,30 @@ def reset_brand_settings(user: auth_mod.User = Depends(require_admin)) -> Dict[s
     branding_mod.reset_brand(st.db)
     st.db.audit(user.id, "brand.reset", "", "")
     return branding_mod.payload(st.db)
+
+
+@router.get("/acceptance")
+def acceptance_report(user: auth_mod.User = Depends(require_admin)) -> Dict[str, Any]:
+    return acceptance_mod.build_report(state().db)
+
+
+@router.get("/acceptance/report")
+def acceptance_report_download(user: auth_mod.User = Depends(require_admin)) -> Response:
+    st = state()
+    report = acceptance_mod.build_report(st.db)
+    st.db.audit(
+        user.id,
+        "acceptance.report",
+        report.get("overall", ""),
+        f"{report.get('counts', {}).get('documents', 0)} docs",
+    )
+    return Response(
+        content=acceptance_mod.render_markdown(report),
+        media_type="text/markdown; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="knowledge-desk-acceptance.md"'
+        },
+    )
 
 
 @router.get("/tokens")

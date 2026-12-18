@@ -62,6 +62,45 @@ export type BrandSettings = Brand & {
   max_tagline: number;
 };
 
+
+export type AcceptanceCheck = {
+  key: string;
+  label: string;
+  status: "pass" | "warn" | "fail";
+  detail: string;
+};
+
+export type AcceptanceReport = {
+  generated_at_text: string;
+  overall: "pass" | "pass_with_warnings" | "fail";
+  ok: boolean;
+  brand: { name: string; tagline: string };
+  system: {
+    schema_version: number;
+    expected_schema_version: number;
+    db_size_bytes: number;
+    model: string;
+    llm_configured: boolean;
+  };
+  counts: {
+    workspaces: number;
+    documents: number;
+    chunks: number;
+    characters: number;
+    users: number;
+    admins: number;
+    members: number;
+  };
+  workspaces: Array<{ id: string; name: string; documents: number; chunks: number; characters: number }>;
+  backup: {
+    directory: string;
+    count: number;
+    latest: { name: string; size: number; modified_at: number } | null;
+    verified: boolean | null;
+  };
+  checks: AcceptanceCheck[];
+};
+
 export type BackupItem = {
   name: string;
   size: number;
@@ -151,6 +190,7 @@ export const api = {
     }),
   resetBrand: () =>
     request<BrandSettings>("/api/admin/brand", { method: "DELETE" }),
+  acceptance: () => request<AcceptanceReport>("/api/admin/acceptance"),
   me: () => request<SessionUser>("/api/admin/me"),
   login: (email: string, password: string) =>
     request<SessionUser & { token: string }>("/api/admin/login", {

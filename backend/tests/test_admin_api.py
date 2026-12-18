@@ -612,3 +612,40 @@ def test_admin_brand_settings_persist_and_reset(client) -> None:
     login(client, "staff@example.com", "member-pass-1")
     assert client.get("/api/admin/brand").status_code == 403
     assert client.put("/api/admin/brand", json={"name": "x"}).status_code == 403
+
+
+def test_acceptance_report_checks_and_download(client) -> None:
+    login(client)
+    ws_id = client.post("/api/admin/workspaces", json={"name": "验收库"}).json()["id"]
+    upload = client.post(
+        f"/api/admin/workspaces/{ws_id}/documents",
+        files={"file": ("制度.md", "仓库入库规定：供应商送货到达后，仓管员应在两个小时内完成清点。".encode(), "text/markdown")},
+    )
+    assert upload.status_code == 200, upload.text
+    created = client.post("/api/admin/backups")
+    assert created.status_code == 200, created.text
+
+    report = client.get("/api/admin/acceptance")
+    assert report.status_code == 200, report.text
+    body = report.json()
+    assert body["brand"]["name"] == "Knowledge Desk"
+    assert body["system"]["schema_version"] == body["system"]["expected_schema_version"]
+    assert body["counts"]["documents"] == 1
+    assert body["backup"]["count"] == 1
+    assert body["backup"]["verified"] is True
+    assert body["overall"] in {"pass", "pass_with_warnings"}
+    checks = {item["key"]: item for item in body["checks"]}
+    assert checks["db_quick_check"]["status"] == "pass"
+    assert checks["backup"]["status"] == "pass"
+    assert checks["workspace_docs"]["status"] == "pass"
+
+    download = client.get("/api/admin/acceptance/report")
+    assert download.status_code == 200
+    assert "验收自检报告" in download.text
+    assert "仓库入库规定" not in download.text  # report only exposes counts/names, not document bodies
+    assert "attachment" in download.headers.get("content-disposition", "")
+
+    client.cookies.clear()
+    login(client, "staff@example.com", "member-pass-1")
+    assert client.get("/api/admin/acceptance").status_code == 403
+    assert client.get("/api/admin/acceptance/report").status_code == 403
