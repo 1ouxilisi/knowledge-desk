@@ -22,6 +22,7 @@ from . import api_tokens as api_tokens_mod
 from . import backup_store
 from . import auth as auth_mod
 from . import lexicon as lexicon_mod
+from . import branding as branding_mod
 from . import quota as quota_mod
 from . import feedback as feedback_mod
 from .audit_report import render_audit_csv
@@ -222,6 +223,38 @@ def put_lexicon(
         "max_terms": lexicon_mod.MAX_TERMS,
         "rebuilt_workspaces": len(workspaces),
     }
+
+
+class BrandUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=branding_mod.MAX_NAME)
+    tagline: str = Field(default="", max_length=branding_mod.MAX_TAGLINE)
+
+
+@router.get("/brand")
+def get_brand_settings(user: auth_mod.User = Depends(require_admin)) -> Dict[str, Any]:
+    return branding_mod.payload(state().db)
+
+
+@router.put("/brand")
+def put_brand_settings(
+    req: BrandUpdate, user: auth_mod.User = Depends(require_admin)
+) -> Dict[str, Any]:
+    st = state()
+    try:
+        name, tagline = branding_mod.validate(req.name, req.tagline)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    branding_mod.set_brand(st.db, name, tagline)
+    st.db.audit(user.id, "brand.update", name, tagline[:200])
+    return branding_mod.payload(st.db)
+
+
+@router.delete("/brand")
+def reset_brand_settings(user: auth_mod.User = Depends(require_admin)) -> Dict[str, Any]:
+    st = state()
+    branding_mod.reset_brand(st.db)
+    st.db.audit(user.id, "brand.reset", "", "")
+    return branding_mod.payload(st.db)
 
 
 @router.get("/tokens")

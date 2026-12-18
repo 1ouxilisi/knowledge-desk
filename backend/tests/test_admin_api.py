@@ -578,3 +578,37 @@ def test_backup_verify_endpoints(client) -> None:
     login(client, "staff@example.com", "member-pass-1")
     assert client.post("/api/admin/backups/verify").status_code in (403, 422)
     assert client.post(f"/api/admin/backups/{name}/verify").status_code == 403
+
+
+def test_admin_brand_settings_persist_and_reset(client) -> None:
+    from app import branding
+
+    login(client)
+    initial = client.get("/api/admin/brand")
+    assert initial.status_code == 200
+    assert initial.json()["name"] == "Knowledge Desk"
+
+    saved = client.put(
+        "/api/admin/brand",
+        json={"name": "云岭知识台", "tagline": "企业私有化 AI 知识库"},
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["name"] == "云岭知识台"
+    assert saved.json()["tagline"] == "企业私有化 AI 知识库"
+    assert branding.get_brand(client.db) == {
+        "name": "云岭知识台",
+        "tagline": "企业私有化 AI 知识库",
+    }
+
+    invalid = client.put("/api/admin/brand", json={"name": "   ", "tagline": "x"})
+    assert invalid.status_code == 400
+
+    reset = client.delete("/api/admin/brand")
+    assert reset.status_code == 200
+    assert reset.json()["name"] == "Knowledge Desk"
+    assert branding.get_brand(client.db)["name"] == "Knowledge Desk"
+
+    client.cookies.clear()
+    login(client, "staff@example.com", "member-pass-1")
+    assert client.get("/api/admin/brand").status_code == 403
+    assert client.put("/api/admin/brand", json={"name": "x"}).status_code == 403

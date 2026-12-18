@@ -802,6 +802,7 @@ export default function App() {
         <Settings
           user={user}
           onClose={() => setSettingsOpen(false)}
+          onBrandUpdated={(next) => setBrand(next)}
           onSignedOut={() => {
             setSettingsOpen(false);
             setUser(null);

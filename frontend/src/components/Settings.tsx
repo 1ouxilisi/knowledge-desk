@@ -12,11 +12,13 @@ import {
   type SessionUser,
   type Workspace,
 } from "../lib/api";
+import type { Brand } from "../lib/types";
 
 type Props = {
   user: SessionUser;
   onClose: () => void;
   onSignedOut: () => void;
+  onBrandUpdated?: (brand: Brand) => void;
 };
 
 const ACTION_LABEL: Record<string, string> = {
@@ -36,11 +38,13 @@ const ACTION_LABEL: Record<string, string> = {
   "user.password_change": "修改密码",
   "backup.export": "导出备份",
   "lexicon.update": "更新领域词典",
+  "brand.update": "更新品牌",
+  "brand.reset": "重置品牌",
 };
 
-const TABS = ["成员", "令牌", "反馈", "审计", "备份"] as const;
+const TABS = ["成员", "品牌", "令牌", "反馈", "审计", "备份"] as const;
 
-export default function Settings({ user, onClose, onSignedOut }: Props) {
+export default function Settings({ user, onClose, onSignedOut, onBrandUpdated }: Props) {
   const [tab, setTab] = useState<(typeof TABS)[number]>("成员");
   const [members, setMembers] = useState<Member[]>([]);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
@@ -72,6 +76,11 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
   const [quotaLimit, setQuotaLimit] = useState(0);
   const [lexiconText, setLexiconText] = useState("");
   const [lexiconMax, setLexiconMax] = useState(200);
+  const [brandName, setBrandName] = useState("");
+  const [brandTagline, setBrandTagline] = useState("");
+  const [brandDefaults, setBrandDefaults] = useState({ name: "", tagline: "" });
+  const [brandMax, setBrandMax] = useState({ name: 40, tagline: 80 });
+  const [brandBusy, setBrandBusy] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState("member");
@@ -85,7 +94,7 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
       const me = await api.me();
       setMyQuota(me.quota ?? null);
       if (isAdmin) {
-        const [m, a, w, q, lx, f, tk, bk] = await Promise.all([
+        const [m, a, w, q, lx, f, tk, bk, br] = await Promise.all([
           api.members(),
           api.audit(150),
           api.workspaces(),
@@ -94,6 +103,7 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
           api.adminFeedback(50),
           api.tokens(),
           api.backups(),
+          api.brandSettings(),
         ]);
         setMembers(m.items);
         setAudit(a.items);
@@ -105,6 +115,10 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
         setQuotaLimit(q.limit);
         setLexiconText(lx.terms.join(", "));
         setLexiconMax(lx.max_terms);
+        setBrandName(br.name);
+        setBrandTagline(br.tagline);
+        setBrandDefaults({ name: br.default_name, tagline: br.default_tagline });
+        setBrandMax({ name: br.max_name, tagline: br.max_tagline });
         setFeedback(f.items);
         setFeedbackTotal(f.total);
         setFeedbackCounts(f.counts);
@@ -305,6 +319,42 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
       });
     } catch (error) {
       setNote({ kind: "err", text: (error as Error).message });
+    }
+  }
+
+  async function saveBrand() {
+    if (!brandName.trim()) {
+      setNote({ kind: "err", text: "品牌名不能为空" });
+      return;
+    }
+    setBrandBusy(true);
+    try {
+      const result = await api.updateBrand(brandName.trim(), brandTagline.trim());
+      setBrandName(result.name);
+      setBrandTagline(result.tagline);
+      setBrandDefaults({ name: result.default_name, tagline: result.default_tagline });
+      onBrandUpdated?.({ name: result.name, tagline: result.tagline });
+      setNote({ kind: "ok", text: "品牌已保存，刷新页面后登录页和顶栏会显示新名称" });
+    } catch (error) {
+      setNote({ kind: "err", text: (error as Error).message });
+    } finally {
+      setBrandBusy(false);
+    }
+  }
+
+  async function resetBrand() {
+    setBrandBusy(true);
+    try {
+      const result = await api.resetBrand();
+      setBrandName(result.name);
+      setBrandTagline(result.tagline);
+      setBrandDefaults({ name: result.default_name, tagline: result.default_tagline });
+      onBrandUpdated?.({ name: result.name, tagline: result.tagline });
+      setNote({ kind: "ok", text: "已恢复部署时的默认品牌" });
+    } catch (error) {
+      setNote({ kind: "err", text: (error as Error).message });
+    } finally {
+      setBrandBusy(false);
     }
   }
 
@@ -549,6 +599,63 @@ export default function Settings({ user, onClose, onSignedOut }: Props) {
               >
                 退出登录
               </button>
+            </div>
+          )}
+
+          {tab === "品牌" && (
+            <div className="space-y-4">
+              {!isAdmin ? (
+                <p className="text-[11px] text-ink-400">仅管理员可修改品牌设置。</p>
+              ) : (
+                <section>
+                  <h3 className="text-[11px] font-medium text-ink-600">渠道白标</h3>
+                  <p className="mt-1 text-[10px] leading-relaxed text-ink-400">
+                    登录页、顶栏、空聊天页和浏览器标题显示的品牌名与副标题。保存后写入 SQLite，
+                    优先于部署时的环境变量；恢复默认可回到 KD_BRAND_NAME / KD_BRAND_TAGLINE。
+                  </p>
+                  <label className="mt-3 block text-[11px] font-medium text-ink-600">
+                    品牌名
+                    <input
+                      value={brandName}
+                      onChange={(event) => setBrandName(event.target.value)}
+                      maxLength={brandMax.name}
+                      placeholder="例如：云岭知识台"
+                      className="mt-1 w-full rounded border border-slate-200 px-2 py-1.5 text-[12px] outline-none focus:border-accent-400"
+                    />
+                  </label>
+                  <label className="mt-3 block text-[11px] font-medium text-ink-600">
+                    副标题
+                    <input
+                      value={brandTagline}
+                      onChange={(event) => setBrandTagline(event.target.value)}
+                      maxLength={brandMax.tagline}
+                      placeholder="例如：企业私有化 AI 知识库"
+                      className="mt-1 w-full rounded border border-slate-200 px-2 py-1.5 text-[12px] outline-none focus:border-accent-400"
+                    />
+                  </label>
+                  <div className="mt-3 flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={brandBusy}
+                      onClick={() => void saveBrand()}
+                      className="rounded bg-ink-900 px-3 py-1.5 text-[11px] text-white disabled:opacity-40"
+                    >
+                      {brandBusy ? "保存中…" : "保存品牌"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={brandBusy}
+                      onClick={() => void resetBrand()}
+                      className="rounded border border-slate-200 px-3 py-1.5 text-[11px] text-ink-500 hover:bg-slate-50 disabled:opacity-40"
+                    >
+                      恢复默认
+                    </button>
+                  </div>
+                  <p className="mt-3 text-[10px] text-ink-300">
+                    部署默认：{brandDefaults.name} / {brandDefaults.tagline}
+                  </p>
+                </section>
+              )}
             </div>
           )}
 

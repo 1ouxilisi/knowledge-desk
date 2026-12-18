@@ -55,6 +55,13 @@ export type Member = { id: string; email: string; role: string; created_at: numb
 
 export type WorkspaceMember = { user_id: string; email: string; created_at: number };
 
+export type BrandSettings = Brand & {
+  default_name: string;
+  default_tagline: string;
+  max_name: number;
+  max_tagline: number;
+};
+
 export type BackupItem = {
   name: string;
   size: number;
@@ -136,6 +143,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   brand: () => request<Brand>("/api/brand"),
+  brandSettings: () => request<BrandSettings>("/api/admin/brand"),
+  updateBrand: (name: string, tagline: string) =>
+    request<BrandSettings>("/api/admin/brand", {
+      method: "PUT",
+      body: JSON.stringify({ name, tagline }),
+    }),
+  resetBrand: () =>
+    request<BrandSettings>("/api/admin/brand", { method: "DELETE" }),
   me: () => request<SessionUser>("/api/admin/me"),
   login: (email: string, password: string) =>
     request<SessionUser & { token: string }>("/api/admin/login", {

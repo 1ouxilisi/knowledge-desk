@@ -54,6 +54,7 @@ from .agent.task_report import (
 )
 from .auth import ensure_bootstrap_admin, resolve_session
 from . import api_tokens
+from . import branding
 from .config import settings
 from .db import Database, default_db_path
 from .followup import retrieval_query as rewrite_followup_query
@@ -515,7 +516,7 @@ def health() -> Dict[str, Any]:
 @app.get("/api/brand")
 def brand() -> Dict[str, str]:
     """Public white-label config, needed before the login screen."""
-    return {"name": settings.brand_name, "tagline": settings.brand_tagline}
+    return branding.get_brand(None if EPHEMERAL else _database)
 
 
 @app.get("/api/metrics")
