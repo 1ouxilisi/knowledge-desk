@@ -1,12 +1,14 @@
 import { useState } from "react";
 import { api, type SessionUser } from "../lib/api";
+import type { Brand } from "../lib/types";
 
 type Props = {
+  brand: Brand;
   onSignedIn: (user: SessionUser) => void;
   notice?: string | null;
 };
 
-export default function Login({ onSignedIn, notice }: Props) {
+export default function Login({ brand, onSignedIn, notice }: Props) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -32,8 +34,8 @@ export default function Login({ onSignedIn, notice }: Props) {
         onSubmit={submit}
         className="w-full max-w-sm rounded-lg border border-slate-200 bg-white p-6 shadow-sm"
       >
-        <h1 className="text-[15px] font-semibold text-ink-900">Knowledge Desk</h1>
-        <p className="mt-1 text-[12px] text-ink-400">企业知识库 · 登录后使用</p>
+        <h1 className="text-[15px] font-semibold text-ink-900">{brand.name}</h1>
+        <p className="mt-1 text-[12px] text-ink-400">{brand.tagline}</p>
 
         {notice && (
           <p className="mt-4 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-700">

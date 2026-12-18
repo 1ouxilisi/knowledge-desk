@@ -7,6 +7,11 @@ export type Source = {
 
 export type Stage = "retrieve" | "rerank" | "generate";
 
+export type Brand = {
+  name: string;
+  tagline: string;
+};
+
 export type Status = {
   documents: number;
   chunks: number;

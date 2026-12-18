@@ -9,6 +9,10 @@ client = TestClient(app)
 
 def test_health_and_status() -> None:
     assert client.get("/api/health").json() == {"ok": True}
+    assert client.get("/api/brand").json() == {
+        "name": "Knowledge Desk",
+        "tagline": "企业知识库 · 登录后使用",
+    }
 
     status = client.get("/api/status").json()
     assert status["documents"] >= 1

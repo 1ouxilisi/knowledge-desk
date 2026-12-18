@@ -4,6 +4,7 @@ import MessageBubble from "./MessageBubble";
 import TaskHistory from "./TaskHistory";
 
 type Props = {
+  brandName: string;
   messages: Message[];
   streaming: boolean;
   liveLlm: boolean;
@@ -85,6 +86,7 @@ const MODE_LABEL: Record<ChatMode, string> = {
 };
 
 export default function Chat({
+  brandName,
   messages,
   streaming,
   liveLlm,
@@ -181,7 +183,7 @@ export default function Chat({
           {messages.length === 0 && (
             <div className="mt-6 text-center">
               <h1 className="text-[20px] font-semibold text-ink-900">
-                Knowledge Desk
+                {brandName}
               </h1>
               <p className="mt-2 text-[12px] leading-relaxed text-ink-500">
                 上传文档，直接问它

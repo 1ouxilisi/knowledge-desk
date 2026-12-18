@@ -12,6 +12,7 @@ import type {
   AgentNote,
   AgentTask,
   AgentTaskSummary,
+  Brand,
   ChatMode,
   Doc,
   Message,
@@ -69,6 +70,10 @@ type AuthMode = "checking" | "login" | "ready" | "demo";
 export default function App() {
   const [authMode, setAuthMode] = useState<AuthMode>("checking");
   const [user, setUser] = useState<SessionUser | null>(null);
+  const [brand, setBrand] = useState<Brand>({
+    name: "Knowledge Desk",
+    tagline: "企业知识库 · 登录后使用",
+  });
 
   const [messages, setMessages] = useState<Message[]>([]);
   const [docs, setDocs] = useState<Doc[]>([]);
@@ -96,6 +101,25 @@ export default function App() {
   const abortRef = useRef<(() => void) | null>(null);
 
   // ------------------------------------------------------------- bootstrap
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .brand()
+      .then((value) => {
+        if (!cancelled) setBrand(value);
+      })
+      .catch(() => {
+        /* defaults keep the page usable if the endpoint is absent */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    document.title = `${brand.name} · 企业知识库`;
+  }, [brand.name]);
 
   useEffect(() => {
     let cancelled = false;
@@ -639,6 +663,7 @@ export default function App() {
   if (authMode === "login") {
     return (
       <Login
+        brand={brand}
         onSignedIn={(signed) => {
           setUser(signed);
           setAuthMode("ready");
@@ -657,7 +682,7 @@ export default function App() {
         >
           知识库
         </button>
-        <span className="text-[12px] font-semibold text-ink-900">Knowledge Desk</span>
+        <span className="text-[12px] font-semibold text-ink-900">{brand.name}</span>
         <span className="rounded bg-accent-50 px-1.5 py-0.5 font-mono text-[10px] text-accent-600">
           {mode === "agent"
             ? "AGENT · SSE"
@@ -711,6 +736,7 @@ export default function App() {
 
         <main className="min-w-0 flex-1">
           <Chat
+            brandName={brand.name}
             messages={messages}
             streaming={streaming}
             liveLlm={Boolean(status?.live_llm)}

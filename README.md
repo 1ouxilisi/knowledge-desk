@@ -475,6 +475,8 @@ docker run -p 8100:8100 -e RAG_API_KEY=sk-xxx knowledge-desk
 | `RAG_BACKUP_DIR` | 空 | 备份目录，留空用数据库同目录的 `backups/`；容器默认落在 `/data/backups`（同卷，重要数据仍需拷走） |
 | `RAG_CUSTOM_TERMS` | 空 | 可选：领域词典（逗号/中文逗号/分号/换行分隔，2–30 字，最多 200 个）。词法检索在字符级切分之外额外注入整词 token；产品模式可在「设置 → 成员 → 领域词典」热更新并立即重建索引，管理员保存后以数据库配置为准 |
 | `RAG_SEED_DEMO` | 空 | 设 `1` 时首次启动灌入内置的 20 条示例语料；产品交付保持关闭，装完是空库 |
+| `RAG_BRAND_NAME` | `Knowledge Desk` | 可选白标：登录页、顶栏、空聊天页与浏览器标题显示的品牌名 |
+| `RAG_BRAND_TAGLINE` | `企业知识库 · 登录后使用` | 可选白标：登录页副标题 |
 
 ## API
 

@@ -1,6 +1,6 @@
 /** One place for every admin call, so error handling cannot drift per screen. */
 
-import type { AgentAuditChain, AgentAuditOverview, AgentNote, AgentTask, AgentTaskSummary } from "./types";
+import type { AgentAuditChain, AgentAuditOverview, AgentNote, AgentTask, AgentTaskSummary, Brand } from "./types";
 
 export type QuotaSnapshot = {
   day: string;
@@ -135,6 +135,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  brand: () => request<Brand>("/api/brand"),
   me: () => request<SessionUser>("/api/admin/me"),
   login: (email: string, password: string) =>
     request<SessionUser & { token: string }>("/api/admin/login", {

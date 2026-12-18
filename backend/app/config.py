@@ -60,6 +60,13 @@ class Settings:
         "RAG_CROSS_MODEL", "BAAI/bge-reranker-base"
     ).strip()
 
+    # White-label brand shown on the login page, header and empty chat state.
+    brand_name: str = os.environ.get("RAG_BRAND_NAME", "Knowledge Desk").strip() or "Knowledge Desk"
+    brand_tagline: str = (
+        os.environ.get("RAG_BRAND_TAGLINE", "企业知识库 · 登录后使用").strip()
+        or "企业知识库 · 登录后使用"
+    )
+
     @property
     def live_llm(self) -> bool:
         return bool(self.api_key)

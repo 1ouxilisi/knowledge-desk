@@ -261,7 +261,7 @@ async def _guard(request, call_next):
     SQLite and applies to the four generation entry points in product mode.
     """
     path = request.url.path
-    if path.startswith("/api/") and path != "/api/health":
+    if path.startswith("/api/") and path not in {"/api/health", "/api/brand"}:
         token = token_from_env()
         principal = _request_principal(request)
         request.state.principal = principal
@@ -510,6 +510,12 @@ def sse(event: str, data: Dict[str, Any]) -> str:
 @app.get("/api/health")
 def health() -> Dict[str, Any]:
     return {"ok": True}
+
+
+@app.get("/api/brand")
+def brand() -> Dict[str, str]:
+    """Public white-label config, needed before the login screen."""
+    return {"name": settings.brand_name, "tagline": settings.brand_tagline}
 
 
 @app.get("/api/metrics")

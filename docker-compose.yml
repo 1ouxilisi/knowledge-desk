@@ -51,6 +51,9 @@ services:
       RAG_BACKUP_INTERVAL_HOURS: ${KD_BACKUP_INTERVAL_HOURS:-24}
       RAG_BACKUP_KEEP: ${KD_BACKUP_KEEP:-7}
       RAG_BACKUP_DIR: ${KD_BACKUP_DIR:-}
+      # 可选白标：登录页、顶栏和空聊天页显示的品牌名与副标题
+      RAG_BRAND_NAME: ${KD_BRAND_NAME:-Knowledge Desk}
+      RAG_BRAND_TAGLINE: ${KD_BRAND_TAGLINE:-企业知识库 · 登录后使用}
     volumes:
       - kd-data:/data
     healthcheck:
