@@ -16,6 +16,7 @@ from . import branding
 from .auth import list_users
 from .config import settings
 from .db import Database, SCHEMA_VERSION
+from .metrics import Metrics
 from .workspaces import list_workspaces
 
 
@@ -61,6 +62,73 @@ def build_report(db: Database) -> Dict[str, Any]:
             "数据库结构版本",
             "pass" if schema == SCHEMA_VERSION else "fail",
             f"当前 v{schema}，期望 v{SCHEMA_VERSION}",
+        )
+    )
+
+    # ---- referential and index integrity ---------------------------------
+    try:
+        fk_rows = db.query("PRAGMA foreign_key_check")
+        fk_violations = len(fk_rows)
+    except Exception as exc:
+        fk_violations = -1
+        fk_rows = []
+        fk_error = str(exc)
+    checks.append(
+        _check(
+            "foreign_key_check",
+            "外键完整性",
+            "pass" if fk_violations == 0 else "fail",
+            "PRAGMA foreign_key_check 通过"
+            if fk_violations == 0
+            else f"发现 {fk_violations} 条外键违规"
+            + (f"：{fk_error}" if fk_violations < 0 else ""),
+        )
+    )
+
+    declared_row = db.query_one(
+        "SELECT COALESCE(SUM(chunk_count),0) AS declared FROM documents"
+    )
+    declared_chunks = int(declared_row["declared"]) if declared_row else 0
+    actual_row = db.query_one("SELECT COUNT(*) AS n FROM chunks")
+    actual_chunks = int(actual_row["n"]) if actual_row else 0
+    embed_row = db.query_one("SELECT COUNT(*) AS n FROM embeddings")
+    embeddings_count = int(embed_row["n"]) if embed_row else 0
+    orphan_row = db.query_one(
+        "SELECT COUNT(*) AS n FROM chunks c LEFT JOIN documents d ON d.id=c.doc_id "
+        "WHERE d.id IS NULL"
+    )
+    orphan_chunks = int(orphan_row["n"]) if orphan_row else 0
+    missing_embed_row = db.query_one(
+        "SELECT COUNT(*) AS n FROM chunks c LEFT JOIN embeddings e ON e.chunk_id=c.id "
+        "WHERE e.chunk_id IS NULL"
+    )
+    missing_embeddings = int(missing_embed_row["n"]) if missing_embed_row else 0
+    mismatch_rows = db.query(
+        "SELECT d.title, d.chunk_count AS declared, COUNT(c.id) AS actual "
+        "FROM documents d LEFT JOIN chunks c ON c.doc_id=d.id "
+        "GROUP BY d.id HAVING declared != actual ORDER BY d.created_at"
+    )
+    index_ok = (
+        declared_chunks == actual_chunks == embeddings_count
+        and not mismatch_rows
+        and orphan_chunks == 0
+        and missing_embeddings == 0
+    )
+    mismatch_detail = ""
+    if mismatch_rows:
+        previews = [
+            f"{row['title']}（声明 {row['declared']} / 实际 {row['actual']}）"
+            for row in mismatch_rows[:3]
+        ]
+        more = f" 等 {len(mismatch_rows)} 篇" if len(mismatch_rows) > 3 else ""
+        mismatch_detail = "；不一致：" + "、".join(previews) + more
+    checks.append(
+        _check(
+            "index_consistency",
+            "文档与索引一致性",
+            "pass" if index_ok else "fail",
+            f"文档声明 {declared_chunks} 段，实际 {actual_chunks} 段，向量 {embeddings_count} 条；"
+            f"孤立片段 {orphan_chunks}，缺向量 {missing_embeddings}{mismatch_detail}",
         )
     )
 
@@ -234,6 +302,43 @@ def build_report(db: Database) -> Dict[str, Any]:
             )
         )
 
+    # ---- usage summary ---------------------------------------------------
+    try:
+        metrics_snapshot = Metrics(db).snapshot()
+        metrics_summary = {
+            key: metrics_snapshot.get(key)
+            for key in (
+                "requests",
+                "errors",
+                "answers",
+                "refusals",
+                "refusal_rate",
+                "agent_runs",
+                "window",
+                "p50_ms",
+                "p95_ms",
+                "chat_p50_ms",
+                "chat_p95_ms",
+                "agent_p50_ms",
+                "agent_p95_ms",
+            )
+        }
+    except Exception:
+        metrics_summary = None
+    feedback_counts = {"up": 0, "down": 0}
+    for row in db.query("SELECT verdict, COUNT(*) AS n FROM answer_feedback GROUP BY verdict"):
+        if row["verdict"] in feedback_counts:
+            feedback_counts[row["verdict"]] = int(row["n"])
+    feedback_total = feedback_counts["up"] + feedback_counts["down"]
+    feedback_summary = {
+        "total": feedback_total,
+        "up": feedback_counts["up"],
+        "down": feedback_counts["down"],
+        "down_rate": round(feedback_counts["down"] / feedback_total, 3)
+        if feedback_total
+        else None,
+    }
+
     warnings = sum(1 for item in checks if item["status"] == "warn")
     failures = sum(1 for item in checks if item["status"] == "fail")
     overall = "fail" if failures else ("pass_with_warnings" if warnings else "pass")
@@ -269,9 +374,22 @@ def build_report(db: Database) -> Dict[str, Any]:
         },
         "workspaces": rows,
         "backup": backup_info,
+        "data_quality": {
+            "foreign_key_violations": fk_violations,
+            "declared_chunks": declared_chunks,
+            "actual_chunks": actual_chunks,
+            "embeddings": embeddings_count,
+            "orphan_chunks": orphan_chunks,
+            "missing_embeddings": missing_embeddings,
+            "mismatched_documents": len(mismatch_rows),
+        },
         "retrieval": {
             "latest": retrieval_latest,
             "recent": retrieval_recent,
+        },
+        "usage": {
+            "metrics": metrics_summary,
+            "feedback": feedback_summary,
         },
         "checks": checks,
     }
@@ -357,7 +475,36 @@ def render_markdown(report: Dict[str, Any]) -> str:
                     f"| {_safe(item.get('created_at_text', ''))} | {_safe(item.get('workspace_name', ''))} | {item.get('passed', 0)}/{item.get('total', 0)} | {item.get('elapsed_ms', 0)} |"
                 )
 
-    lines += ["", "## 五、备份", ""]
+    lines += ["", "## 五、运行与反馈", ""]
+    usage = report.get("usage") or {}
+    metrics = usage.get("metrics")
+    if metrics:
+        refusal_rate = metrics.get("refusal_rate")
+        refusal_text = "—" if refusal_rate is None else f"{round(float(refusal_rate) * 100, 1)}%"
+        lines += [
+            "- 请求/错误："
+            f"{metrics.get('requests', 0)} / {metrics.get('errors', 0)}",
+            "- 回答/拒答："
+            f"{metrics.get('answers', 0)} / {metrics.get('refusals', 0)}（拒答率 {refusal_text}）",
+            "- 延迟 P50 / P95："
+            f"{metrics.get('p50_ms', 0)} / {metrics.get('p95_ms', 0)} ms"
+            f"（chat P95 {metrics.get('chat_p95_ms', 0)} ms，agent P95 {metrics.get('agent_p95_ms', 0)} ms）",
+            f"- 延迟样本数：{metrics.get('window', 0)}；Agent 运行：{metrics.get('agent_runs', 0)} 次",
+        ]
+    else:
+        lines.append("- 运行指标：读取失败或尚无数据")
+    feedback = usage.get("feedback") or {}
+    if feedback.get("total", 0) > 0:
+        down_rate = feedback.get("down_rate")
+        down_text = "—" if down_rate is None else f"{round(float(down_rate) * 100, 1)}%"
+        lines.append(
+            f"- 回答反馈：共 {feedback.get('total', 0)} 条，有帮助 {feedback.get('up', 0)}，"
+            f"没帮助 {feedback.get('down', 0)}（差评率 {down_text}）"
+        )
+    else:
+        lines.append("- 回答反馈：尚无反馈")
+
+    lines += ["", "## 六、备份", ""]
     backup = report.get("backup") or {}
     lines.append(f"- 备份目录：{_safe(backup.get('directory', ''))}")
     lines.append(f"- 备份数量：{backup.get('count', 0)}")

@@ -1220,3 +1220,41 @@ def test_member_daily_quota_override_api(client, monkeypatch) -> None:
 
     assert client.patch("/api/admin/users/missing/quota", json={"daily_quota": 2}).status_code == 404
     assert client.patch(f"/api/admin/users/{staff['id']}/quota", json={"daily_quota": -1}).status_code == 422
+
+
+def test_acceptance_report_checks_index_consistency_and_usage_summary(client) -> None:
+    import time as _time
+
+    login(client)
+    demo = client.post("/api/admin/demo-workspace").json()
+    ws_id = demo["workspace_id"]
+    body = client.get("/api/admin/acceptance").json()
+    checks = {c["key"]: c for c in body["checks"]}
+    assert checks["foreign_key_check"]["status"] == "pass"
+    assert checks["index_consistency"]["status"] == "pass"
+    assert body["data_quality"]["foreign_key_violations"] == 0
+    assert body["data_quality"]["declared_chunks"] == body["data_quality"]["actual_chunks"]
+    assert body["data_quality"]["actual_chunks"] == body["data_quality"]["embeddings"]
+    assert body["usage"]["feedback"] == {"total": 0, "up": 0, "down": 0, "down_rate": None}
+    assert body["usage"]["metrics"]["requests"] == 0
+
+    client.db.execute(
+        "INSERT INTO answer_feedback(created_at, user_id, workspace_id, question, answer_excerpt, verdict, note, mode) "
+        "VALUES (?,?,?,?,?,?,?,?)",
+        (_time.time(), "u1", ws_id, "测试问题", "测试回答", "down", "没答对", "chat"),
+    )
+    body = client.get("/api/admin/acceptance").json()
+    assert body["usage"]["feedback"]["total"] == 1
+    assert body["usage"]["feedback"]["down"] == 1
+    md = client.get("/api/admin/acceptance/report").text
+    assert "## 五、运行与反馈" in md and "差评率 100.0%" in md and "## 六、备份" in md
+
+    # Break the documents.chunk_count ↔ chunks/embeddings invariant.
+    doc_id = client.db.query_one("SELECT id FROM documents WHERE workspace_id=? LIMIT 1", (ws_id,))["id"]
+    client.db.execute("DELETE FROM chunks WHERE doc_id=?", (doc_id,))
+    body = client.get("/api/admin/acceptance").json()
+    checks = {c["key"]: c for c in body["checks"]}
+    assert checks["index_consistency"]["status"] == "fail"
+    assert body["overall"] == "fail" and body["ok"] is False
+    assert body["data_quality"]["mismatched_documents"] == 1
+    assert body["data_quality"]["declared_chunks"] > body["data_quality"]["actual_chunks"]
